@@ -76,7 +76,7 @@ def select_moments(segments: Iterable[Segment], config: ClipConfig,
         if not text:
             continue
         lower = text.casefold()
-        hits = sum(len(re.findall(r"\\b" + re.escape(word.casefold()) + r"\\b", lower))
+        hits = sum(len(re.findall(r"\b" + re.escape(word.casefold()) + r"\b", lower))
                    for word in config.keywords if word.strip())
         density = min(len(text.split()) / max(end - start, 1), 3)
         score = hits * 2 + density

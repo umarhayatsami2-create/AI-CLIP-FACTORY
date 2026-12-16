@@ -74,12 +74,12 @@ def run_daily(manifest: str | Path, rights_csv: str | Path, output_dir: str | Pa
                 raise ValueError("Manifest requires video_path and source_name columns.")
             entries = list(reader)
         for entry in entries:
-            if len(day_state["items"]) >= DAILY_TARGET:
-                break
             try:
                 video = Path(entry["video_path"].strip())
                 source = entry["source_name"].strip()
                 authorized = authorize_video_file(video, source, rights_path)
+                if len(day_state["items"]) >= DAILY_TARGET:
+                    continue
                 fingerprint = file_fingerprint(video)
                 if any(item.get("fingerprint") == fingerprint
                        for item in day_state["items"].values()):

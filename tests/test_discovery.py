@@ -134,3 +134,15 @@ def test_eligible_download_is_rights_registered_and_queued_once(tmp_path):
     assert len(downloads) == 1
     with manifest.open(newline="", encoding="utf-8") as handle:
         assert len(list(csv.DictReader(handle))) == 1
+
+
+
+def test_rejects_license_name_with_unrelated_evidence_url():
+    invalid = page()
+    invalid["imageinfo"][0]["extmetadata"]["LicenseUrl"] = meta("https://example.org/license")
+    candidates, rejected, _ = discover_candidates(
+        categories={"science": ("science",)},
+        requester=requester_with([invalid]),
+    )
+    assert candidates == []
+    assert rejected[0]["reason"] == "unverified_or_restricted_license"

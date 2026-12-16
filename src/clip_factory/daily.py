@@ -54,7 +54,15 @@ def run_daily(manifest: str | Path, rights_csv: str | Path, output_dir: str | Pa
     day_state = state["days"].setdefault(run_day, {"items": {}, "approved": []})
     report = {"date": run_day, "created": 0, "rejected": 0,
               "pending_review": 0, "errors": []}
+    lock_path = ledger_path.with_suffix(ledger_path.suffix + ".lock")
+    try:
+        lock_fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        report["errors"].append("Another daily run holds the lock.")
+        return report
+    os.close(lock_fd)
     if day_state.get("running"):
+        lock_path.unlink(missing_ok=True)
         report["errors"].append("Another daily run is already marked active.")
         return report
     day_state["running"] = True
@@ -66,7 +74,7 @@ def run_daily(manifest: str | Path, rights_csv: str | Path, output_dir: str | Pa
                 raise ValueError("Manifest requires video_path and source_name columns.")
             entries = list(reader)
         for entry in entries:
-            if report["created"] >= DAILY_TARGET:
+            if len(day_state["items"]) >= DAILY_TARGET:
                 break
             try:
                 video = Path(entry["video_path"].strip())
@@ -75,7 +83,7 @@ def run_daily(manifest: str | Path, rights_csv: str | Path, output_dir: str | Pa
                 fingerprint = file_fingerprint(video)
                 if fingerprint in day_state["items"]:
                     continue
-                remaining = DAILY_TARGET - report["created"]
+                remaining = DAILY_TARGET - len(day_state["items"])
                 config = ClipConfig(clip_count=remaining)
                 clips = processor(video, source, rights_path, output_path, config=config)
                 if not clips:
@@ -105,7 +113,11 @@ def run_daily(manifest: str | Path, rights_csv: str | Path, output_dir: str | Pa
         day_state["running"] = False
         day_state["last_report"] = report
         _save_state(ledger_path, state)
+        lock_path.unlink(missing_ok=True)
     report["approved"] = len(day_state.get("approved", []))
+    report["pending_review"] = sum(
+        item.get("status") == "pending_review" for item in day_state["items"].values()
+    )
     report["target"] = DAILY_TARGET
     report_path = output_path / f"daily-report-{run_day}.json"
     output_path.mkdir(parents=True, exist_ok=True)

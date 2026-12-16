@@ -47,6 +47,25 @@ Every review JSON has `"status": "pending_review"`. Inspect the clip, subtitles,
 
 Quality checks verify that each rendered file is non-empty, has 1080x1920 video, a positive duration, and an audio stream. A failed check raises an error; review JSON is written only after a clip passes.
 
-## Current scope
+## Daily production
 
-This is a local processing tool only. There is no source discovery, cloud scheduling, Google Drive integration, or publishing.
+Put creator-provided local files and exact approved source names in `config/daily_queue.csv`. Use absolute Windows paths when possible:
+
+```csv
+video_path,source_name
+C:\\Videos\\creator-file.mp4,Approved Creator
+```
+
+Run the daily batch manually:
+
+```powershell
+clip-factory-daily --manifest config/daily_queue.csv --rights config/approved_sources.csv --output outputs --state state/production.json
+```
+
+The runner aims for three successful clips per calendar day, never asks the processor for more than the remaining daily capacity, rechecks rights for every source, and resumes from its local JSON state. It writes a `daily-report-YYYY-MM-DD.json` containing created, rejected, pending-review and error counts. Keep the output and state folders; deleting state removes duplicate and daily-cap tracking. Do not edit the state file while a run is active.
+
+To schedule it on Windows, open **Task Scheduler** → **Create Basic Task**, choose **Daily**, and set the action to start the `clip-factory-daily` executable from the project virtual environment. Set the task's **Start in** folder to the repository root and add the manifest, rights, output, and state arguments above. In task properties, choose **Run task as soon as possible after a scheduled start is missed**. The computer must be powered on and the user session available when the task runs; Task Scheduler cannot run this local workflow while the computer is switched off.
+
+Each review JSON remains `pending_review`. If you manually approve files, use `approve_review` in the Python API; it enforces a maximum of three approvals per date. This local review counter is not a publishing approval or platform action.
+
+This project has no cloud scheduling, publishing, or Drive integration.

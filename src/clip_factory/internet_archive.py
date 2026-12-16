@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import http.client
 import json
 import logging
 import os
@@ -151,7 +152,7 @@ def _request_json(url: str, *, timeout: float = 20, retries: int = 3,
             with opener(request, timeout=timeout) as response:
                 body = _read_response_body(response, deadline=deadline, monotonic=monotonic)
             return json.loads(body.decode("utf-8"))
-        except (urllib.error.URLError, TimeoutError, socket.timeout, OSError, json.JSONDecodeError) as exc:
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, socket.timeout, OSError, json.JSONDecodeError) as exc:
             last_error = exc
             if attempt + 1 < retries:
                 sleep(min(8.0, (0.5 * (2 ** attempt)) + random_value() * 0.25))
@@ -325,7 +326,7 @@ def _download_official(candidate: ArchiveCandidate, target: Path, *,
             if not target.is_file() or target.stat().st_size != candidate.file_size:
                 raise ValueError("Downloaded file size does not match Internet Archive metadata.")
             return
-        except (urllib.error.URLError, TimeoutError, socket.timeout, OSError, ValueError) as exc:
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, socket.timeout, OSError, ValueError) as exc:
             last_error = exc
             target.unlink(missing_ok=True)
             if attempt + 1 < retries:

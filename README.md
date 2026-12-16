@@ -1,110 +1,62 @@
 # AI-CLIP-FACTORY
 
-An automated video clipping factory designed to find permitted footage, identify strong moments, create vertical clips, and deliver up to **3 clips per day**.
+A rights-gated foundation for a future automated clipping workflow targeting up to **3 clips per day**. This repository currently includes the permission register and a Python checker; video processing, discovery, cloud scheduling, Drive delivery, and publishing are not implemented.
 
-## Main goal
+## Safety and cost rules
 
-Build a cloud-based system that can work while the user's computer is switched off.
+- Process only footage whose documented permission explicitly allows editing and reposting.
+- Never infer permission from public availability, a hashtag, or platform presence.
+- No paid APIs, AI credits, subscriptions, billing, or automatic upgrades.
+- Stop safely when local resources are insufficient. Three clips per day cannot be guaranteed.
+- Never bypass DRM, access controls, paywalls, or platform download restrictions.
 
-The target is:
-- 3 finished clips per day.
-- 7 days per week.
-- Vertical videos for YouTube Shorts, TikTok, and Instagram Reels.
-- Automatic delivery to Google Drive.
-- Automatic publishing where official platform access and authorization allow it.
+## What is included
 
-## No-paid-services rule
+- `config/approved_sources.csv`: empty-by-default rights register.
+- `src/clip_factory/rights.py`: fail-closed permission check for a source and local file.
+- `config/settings.toml`: explicit permission requirements.
+- `tests/`: basic checks for approval, evidence, use permissions, expiry, and invalid inputs.
 
-This project must use free and open-source tools wherever possible.
+The checker does not download, edit, or publish videos.
 
-- No paid AI credits.
-- No subscriptions.
-- No paid APIs.
-- No billing enabled.
-- Never automatically upgrade or purchase a service.
-- If a free quota or resource limit is reached, stop safely and report it.
+## Beginner setup
 
-Unlimited free cloud computing cannot be guaranteed. The system must never create unexpected charges.
+Install Python 3.10 or newer. In a terminal, from the repository folder:
 
-## Content discovery
+```powershell
+py -m venv .venv
+.venv\Scripts\Activate.ps1
+python -m pip install -e ".[test]"
+python -m pytest
+```
 
-Discover potential footage from:
-- YouTube
-- Twitch
-- Kick
-- Podcasts and interviews
-- Livestreams
-- Other approved creator sources
+On macOS or Linux, activate with `source .venv/bin/activate`.
 
-Look for potentially engaging moments:
-- Funny
-- Emotional
-- Surprising
-- Educational
-- Motivational
-- Gaming
-- Debates and discussions
-- Trending topics
+## Registering permission
 
-A hashtag or public video does not prove permission to reuse it.
+Add a row to `config/approved_sources.csv` only after receiving permission and saving its evidence. Keep the evidence reachable (for example, a written permission record) and record its reference in `permission_evidence`. Use an unambiguous source name. The columns are:
 
-## Copyright and permissions
+- `source_name`: exact creator/source label used by the checker.
+- `platform`, `channel_url`: platform and source/channel URL.
+- `permission_type`, `permission_evidence`: what grants permission and a verifiable evidence reference.
+- `allowed_use`: include both `edit` and `repost` only when each is explicitly allowed.
+- `attribution_required`: whether attribution is required.
+- `approved`: set to `true` only after a person verifies the evidence and allowed uses.
+- `notes`: restrictions or attribution wording.
+- `expires_on`: optional expiry date in `YYYY-MM-DD` format.
 
-Only process footage when reuse is authorized.
+A CSV entry is a record of the human verification; the code cannot independently verify that linked evidence is authentic or legally sufficient. Empty, ambiguous, expired, or incomplete entries are rejected.
 
-Acceptable sources include:
-- Creator-approved clipping programs.
-- Direct permission from the footage owner.
-- Creator-provided downloadable files.
-- Openly licensed media whose licence permits the intended use.
+## Calling the permission gate
 
-Keep a rights register containing the source URL, permission evidence, permitted uses, attribution requirements, and expiry date where applicable.
+From the repository root, after activating the virtual environment:
 
-Do not bypass DRM, access controls, paywalls, or platform download restrictions. Do not use the YouTube API to download audiovisual content.
+```powershell
+python -c "from clip_factory.rights import authorize_video_file; authorize_video_file('inputs/example.mp4', 'Approved Creator', 'config/approved_sources.csv')"
+```
 
-## Production pipeline
+Only add video-processing code that calls `authorize_video_file` before opening or transforming the footage.
 
-1. Discover potential sources.
-2. Check reuse permission.
-3. Acquire authorized footage.
-4. Transcribe and analyze the footage.
-5. Find and score promising moments.
-6. Create vertical clips with FFmpeg.
-7. Add readable captions and subtitles.
-8. Check video and audio quality.
-9. Prepare titles, descriptions, and hashtags.
-10. Save finished clips and metadata to Google Drive.
-11. Publish through official APIs when authorized.
+## Future direction
 
-## Quality standards
-
-Every clip should:
-- Have a clear beginning and ending.
-- Preserve enough context to understand the moment.
-- Use a vertical 9:16 format.
-- Have readable captions.
-- Have clear audio.
-- Add meaningful editing or original value.
-
-Do not claim that any clip is guaranteed to go viral.
-
-## Cloud automation
-
-Use scheduled cloud workflows where free resources permit. The user's computer should not need to stay switched on.
-
-If a workflow reaches a resource limit, it should stop safely, preserve completed work, and report the problem.
-
-## Delivery
-
-Primary delivery: Google Drive.
-
-Publishing destinations:
-- YouTube Shorts
-- TikTok
-- Instagram Reels
-
-Use official publishing integrations and respect each platform's authorization and API requirements. If publishing is unavailable, save the finished clips to Drive instead.
-
-## Project principle
-
-**Automate as much as possible, stay free, respect creators' rights, and never spend money without explicit permission.**
+After this foundation is reviewed, the next implementation step is a local-only workflow for creator-provided files, followed by transcription, moment selection, vertical rendering, and quality checks. Cloud scheduling, Drive integration, and platform publishing are separate future work and are not enabled here.

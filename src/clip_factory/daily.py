@@ -81,7 +81,8 @@ def run_daily(manifest: str | Path, rights_csv: str | Path, output_dir: str | Pa
                 source = entry["source_name"].strip()
                 authorized = authorize_video_file(video, source, rights_path)
                 fingerprint = file_fingerprint(video)
-                if fingerprint in day_state["items"]:
+                if any(item.get("fingerprint") == fingerprint
+                       for item in day_state["items"].values()):
                     continue
                 remaining = DAILY_TARGET - len(day_state["items"])
                 config = ClipConfig(clip_count=remaining)

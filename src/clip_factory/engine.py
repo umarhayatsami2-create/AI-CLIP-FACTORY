@@ -132,7 +132,8 @@ def render_clip(source: Path, start: float, end: float, subtitle: Path,
     ])
 
 
-def check_output(path: Path, ffprobe: str = "ffprobe") -> dict:
+def check_output(path: Path, ffprobe: str = "ffprobe", ffmpeg: str = "ffmpeg",
+                 subtitle_path: Path | None = None) -> dict:
     data = probe_video(path, ffprobe)
     video_streams = [stream for stream in data.get("streams", [])
                      if stream.get("codec_type") == "video"]
@@ -148,8 +149,13 @@ def check_output(path: Path, ffprobe: str = "ffprobe") -> dict:
         raise ValueError(f"Output duration is invalid: {path}")
     if not any(item.get("codec_type") == "audio" for item in data.get("streams", [])):
         raise ValueError(f"No audio stream found: {path}")
+    subtitle_path = subtitle_path or path.with_suffix(".srt")
+    if not subtitle_path.is_file() or subtitle_path.stat().st_size == 0:
+        raise ValueError(f"Subtitle file is missing or empty: {subtitle_path}")
+    _run([ffmpeg, "-v", "error", "-xerror", "-i", str(path), "-f", "null", "-"])
     return {"duration_seconds": duration, "width": 1080, "height": 1920,
-            "has_audio": True, "size_bytes": path.stat().st_size}
+            "has_audio": True, "has_subtitles": True,
+            "size_bytes": path.stat().st_size}
 
 
 def process_video(
@@ -187,7 +193,7 @@ def process_video(
         subtitle_out = destination_dir / f"{stem}.srt"
         write_srt(segments, start, end, subtitle_out)
         render_clip(source_path, start, end, subtitle_out, video_out, ffmpeg)
-        quality = check_output(video_out, ffprobe)
+        quality = check_output(video_out, ffprobe, ffmpeg, subtitle_out)
         review = {
             "status": "pending_review",
             "source_name": authorized.source_name,

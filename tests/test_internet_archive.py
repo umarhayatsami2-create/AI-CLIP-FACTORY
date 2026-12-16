@@ -8,7 +8,7 @@ from urllib.parse import unquote, urlparse
 import pytest
 
 from clip_factory.internet_archive import (
-    ArchiveAPIError, _request_json, discover_and_queue,
+    ArchiveAPIError, ArchiveCandidate, _download_official, _request_json, discover_and_queue,
 )
 
 
@@ -79,7 +79,7 @@ def test_valid_license_and_creator_metadata_can_be_queued_only_with_manual_appro
     queue.write_text("video_path,source_name\n", encoding="utf-8")
     downloaded = []
 
-    def downloader(candidate, target):
+    def downloader(candidate, target, **kwargs):
         downloaded.append(candidate.download_url)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(b"v" * candidate.file_size)
@@ -113,7 +113,7 @@ def test_dry_run_previews_valid_item_without_modifying_rights_or_queue(tmp_path)
         rights_csv=rights, manifest_csv=queue, download_dir=tmp_path / "downloads",
         report_path=tmp_path / "report.json", dry_run=True,
         categories={"animals": ("animals",)}, requester=mock_requester(),
-        downloader=lambda candidate, target: calls.append(target),
+        downloader=lambda candidate, target, **kwargs: calls.append(target),
     )
     assert report["eligible"] == 1
     assert report["queued"] == 0
@@ -137,7 +137,7 @@ def test_missing_license_is_rejected_and_never_approved_automatically(tmp_path):
         report_path=tmp_path / "report.json",
         categories={"education": ("education",)},
         requester=mock_requester({"sample-item": item_metadata(license_url="")}),
-        downloader=lambda candidate, target: pytest.fail("must not download"),
+        downloader=lambda candidate, target, **kwargs: pytest.fail("must not download"),
     )
     assert report["eligible"] == 0
     assert report["rejected"] == 1
@@ -289,3 +289,54 @@ def test_metadata_timeout_skips_item_and_continues_to_next(tmp_path):
     }]
     assert any("good-item" in url for url in calls)
     assert not (tmp_path / "downloads").exists()
+
+
+
+def test_media_response_body_timeout_is_bounded_and_retried(tmp_path):
+    import socket
+
+    attempts = []
+    applied_timeouts = []
+    delays = []
+    candidate = ArchiveCandidate(
+        identifier="stalled-item", title="Test", creator="Creator",
+        description="", source_url="https://archive.org/details/stalled-item",
+        license_url="https://creativecommons.org/licenses/by/4.0/",
+        license_name="CC BY 4.0", attribution_required=True,
+        file_name="clip.mp4", file_format="MPEG4", file_size=4096, score=1.0,
+    )
+
+    class StalledResponse:
+        def __init__(self):
+            self.fp = self
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def settimeout(self, value):
+            applied_timeouts.append(value)
+
+        def recv(self, size):
+            return b""
+
+        def read1(self, size):
+            raise socket.timeout("media response stalled")
+
+    def opener(request, timeout):
+        attempts.append(request.full_url)
+        return StalledResponse()
+
+    target = tmp_path / "clip.mp4"
+    with pytest.raises(ArchiveAPIError, match="failed after 2 attempts"):
+        _download_official(
+            candidate, target, timeout=3, retries=2, opener=opener,
+            sleep=delays.append,
+        )
+    assert len(attempts) == 2
+    assert len(applied_timeouts) == 2
+    assert all(0 < value <= 3 for value in applied_timeouts)
+    assert delays == [0.5]
+    assert not target.exists()

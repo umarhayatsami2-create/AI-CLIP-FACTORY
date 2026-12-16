@@ -1,0 +1,4 @@
+[factory]
+require_documented_permission = true
+require_editing_permission = true
+require_reposting_permission = true

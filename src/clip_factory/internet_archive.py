@@ -155,7 +155,8 @@ def _candidate_from_metadata(identifier: str, metadata: dict, category: str) -> 
     item = metadata.get("metadata") or {}
     if str(item.get("mediatype", "")).casefold() != "movies":
         return None, "not_movie_item"
-    if any(key in item for key in ("access-restricted-item", "access-restricted")):
+    if any(str(item.get(key, "")).casefold() not in {"", "false", "0", "no"}
+           for key in ("access-restricted-item", "access-restricted")):
         return None, "access_restricted"
     license_value = _field(item.get("licenseurl"))
     license_data = _license_from_url(license_value)
@@ -176,7 +177,7 @@ def _candidate_from_metadata(identifier: str, metadata: dict, category: str) -> 
             continue
         if str(file_data.get("private", "")).casefold() in {"true", "1", "yes"}:
             continue
-        if "access-restricted" in file_data or "private" in file_data and file_data["private"]:
+        if str(file_data.get("access-restricted", "")).casefold() not in {"", "false", "0", "no"}:
             continue
         try:
             size = int(file_data.get("size", 0) or 0)

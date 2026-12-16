@@ -146,4 +146,7 @@ def approve_review(review_path: str | Path, state_path: str | Path,
     review["status"] = "approved"
     review_file.write_text(json.dumps(review, indent=2), encoding="utf-8")
     approvals.append(key)
+    for item in day_state.get("items", {}).values():
+        if Path(item.get("review_file", "")).resolve() == review_file.resolve():
+            item["status"] = "approved"
     _save_state(state_file, state)

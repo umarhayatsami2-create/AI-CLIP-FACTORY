@@ -68,4 +68,26 @@ To schedule it on Windows, open **Task Scheduler** → **Create Basic Task**, ch
 
 Each review JSON remains `pending_review`. If you manually approve files, use `approve_review` in the Python API; it enforces a maximum of three approvals per date. This local review counter is not a publishing approval or platform action.
 
-This project has no cloud scheduling, publishing, or Drive integration.
+## Live discovery
+
+The Commons connector searches the official MediaWiki Action API across funny, animal, entertainment, science, technology, sports, education, unusual-event, and storytelling queries. It reads each file's MIME type, source page, original download URL, creator, license, attribution, dimensions, and description. The ranking uses only category text match, description richness, and source dimensions; it does not invent or use view counts or trend data.
+
+Only video files with an allowlisted CC BY, CC BY-SA, CC0, or public-domain label, matching official license evidence URL, source attribution metadata when required, and valid Commons URLs can be queued. Other licenses and incomplete metadata are rejected. License metadata is an upstream Commons record, so review the file page and rights evidence before using a clip.
+
+Preview without downloads or file changes:
+
+```powershell
+clip-factory-discover --dry-run --report reports/discovery-preview.json --per-query 5
+```
+
+Search and queue eligible creator-reusable downloads:
+
+```powershell
+clip-factory-discover --report reports/discovery-latest.json --per-query 5
+```
+
+Optionally restrict categories by repeating `--category`, for example `--category animals --category science`. Eligible videos are downloaded only from the `upload.wikimedia.org` URL returned by the API. The connector records a rights-register entry, rechecks it before download and again after download, then appends the local file to `config/daily_queue.csv`. The production engine rechecks the same rights gate before processing.
+
+Schedule discovery locally in Windows Task Scheduler: create a daily task, set **Program/script** to `<repo>\\.venv\\Scripts\\clip-factory-discover.exe`, set **Start in** to the repository root, and add arguments such as `--report reports/discovery-latest.json --per-query 5`. Enable **Run task as soon as possible after a scheduled start is missed**. The computer must be on and available when the task runs. Discovery logs are structured JSON lines; the discovery report is JSON.
+
+There is no cloud scheduling, social publishing, or Drive integration.

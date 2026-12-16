@@ -289,18 +289,35 @@ def _save_rows(path: Path, fields: list[str], rows: list[dict[str, str]]) -> Non
 
 
 def _download_official(candidate: ArchiveCandidate, target: Path, *,
-                        timeout: float = 60, retries: int = 3,
+                        timeout: float = 300, retries: int = 3,
                         opener: Callable = urllib.request.urlopen,
-                        sleep: Callable[[float], None] = time.sleep) -> None:
+                        sleep: Callable[[float], None] = time.sleep,
+                        monotonic: Callable[[], float] = time.monotonic) -> None:
+    if timeout <= 0 or not 1 <= retries <= 5:
+        raise ValueError("Download timeout must be positive and retries must be between 1 and 5.")
     request = urllib.request.Request(candidate.download_url, headers={"User-Agent": USER_AGENT})
     target.parent.mkdir(parents=True, exist_ok=True)
     last_error: Exception | None = None
     for attempt in range(retries):
+        deadline = monotonic() + timeout
         try:
             target.unlink(missing_ok=True)
             with opener(request, timeout=timeout) as response, target.open("wb") as output:
+                connection_socket = _response_socket(response)
+                if connection_socket is None:
+                    raise ArchiveAPIError("Cannot enforce a media-download body timeout.")
+                reader = _response_reader(response)
                 total = 0
-                while block := response.read(1024 * 1024):
+                while True:
+                    remaining = deadline - monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError("Internet Archive media download exceeded its deadline.")
+                    connection_socket.settimeout(remaining)
+                    block = reader(64 * 1024)
+                    if monotonic() > deadline:
+                        raise TimeoutError("Internet Archive media download exceeded its deadline.")
+                    if not block:
+                        break
                     total += len(block)
                     if total > candidate.file_size:
                         raise ValueError("Downloaded file exceeds the API-reported size.")
@@ -308,19 +325,21 @@ def _download_official(candidate: ArchiveCandidate, target: Path, *,
             if not target.is_file() or target.stat().st_size != candidate.file_size:
                 raise ValueError("Downloaded file size does not match Internet Archive metadata.")
             return
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+        except (urllib.error.URLError, TimeoutError, socket.timeout, OSError, ValueError) as exc:
             last_error = exc
             target.unlink(missing_ok=True)
             if attempt + 1 < retries:
                 sleep(min(8.0, 0.5 * (2 ** attempt)))
     raise ArchiveAPIError(
-        f"Internet Archive file download failed after {retries} attempts: {last_error}"
+        f"Internet Archive file download failed after {retries} attempts "
+        f"(timeout {timeout:g}s): {last_error}"
     ) from last_error
 
 def discover_and_queue(*, rights_csv: str | Path, manifest_csv: str | Path,
                        download_dir: str | Path, report_path: str | Path,
                        dry_run: bool = False, per_query: int = 5,
-                       request_timeout: float = 20, retries: int = 3,
+                       request_timeout: float = 20, download_timeout: float = 300,
+                       retries: int = 3,
                        categories: dict[str, tuple[str, ...]] | None = None,
                        requester: Callable[..., dict] = _request_json,
                        downloader: Callable[[ArchiveCandidate, Path], None] = _download_official,
@@ -439,7 +458,7 @@ def discover_and_queue(*, rights_csv: str | Path, manifest_csv: str | Path,
             temporary = local_path.with_suffix(local_path.suffix + ".part")
             try:
                 authorize_video(candidate.source_name, rights_path)
-                downloader(candidate, temporary)
+                downloader(candidate, temporary, timeout=download_timeout, retries=retries)
                 authorize_video_file(temporary, candidate.source_name, rights_path)
                 os.replace(temporary, local_path)
                 authorize_video_file(local_path, candidate.source_name, rights_path)

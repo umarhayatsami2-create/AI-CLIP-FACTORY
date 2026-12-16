@@ -193,13 +193,28 @@ def _category_score(category: str, title: str, description: str, creator: str) -
     return round(category_hits * 2 + richness + creator_signal, 3)
 
 
+def _lucene_phrase(value: str) -> str:
+    escaped = value.strip().replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
 def _advanced_search_url(query: str, rows: int) -> str:
+    allowed_licenses = " OR ".join(
+        f"licenseurl:http*creativecommons.org{path}*"
+        for path in LICENSE_PATHS
+    )
+    phrase = _lucene_phrase(query)
+    content_terms = " OR ".join(
+        f"{field}:{phrase}" for field in ("title", "subject", "description")
+    )
+    search_query = f"mediatype:movies AND ({allowed_licenses}) AND ({content_terms})"
     params = [
-        ("q", f'mediatype:movies AND "{query}"'),
+        ("q", search_query),
         ("fl[]", "identifier"),
         ("fl[]", "title"),
         ("fl[]", "creator"),
         ("fl[]", "description"),
+        ("fl[]", "subject"),
         ("fl[]", "licenseurl"),
         ("fl[]", "date"),
         ("rows", str(rows)),
@@ -207,6 +222,16 @@ def _advanced_search_url(query: str, rows: int) -> str:
         ("output", "json"),
     ]
     return ADVANCED_SEARCH_URL + "?" + urllib.parse.urlencode(params)
+
+
+def _search_doc_matches(doc: dict, query: str) -> bool:
+    phrase = query.strip().casefold()
+    if not phrase:
+        return False
+    return any(
+        phrase in _field(doc.get(field)).casefold()
+        for field in ("title", "subject", "description")
+    )
 
 
 def _metadata_url(identifier: str) -> str:
@@ -352,6 +377,7 @@ def discover_and_queue(*, rights_csv: str | Path, manifest_csv: str | Path,
     rejected: list[dict] = []
     discovered = 0
     errors: list[dict] = []
+    seen_identifiers: set[str] = set()
     for category, queries in category_queries.items():
         for query in queries:
             try:
@@ -367,6 +393,13 @@ def discover_and_queue(*, rights_csv: str | Path, manifest_csv: str | Path,
                     if not identifier:
                         rejected.append({"identifier": "", "reason": "missing_identifier"})
                         continue
+                    if not _search_doc_matches(doc, query):
+                        rejected.append({"identifier": identifier,
+                                         "reason": "irrelevant_search_result", "query": query})
+                        continue
+                    if identifier in seen_identifiers:
+                        continue
+                    seen_identifiers.add(identifier)
                     try:
                         if logger:
                             logger.info(json.dumps({"event": "metadata_started",

@@ -16,6 +16,7 @@ transcription = ["faster-whisper>=1.0,<2"]
 [project.scripts]
 clip-factory = "clip_factory.cli:main"
 clip-factory-daily = "clip_factory.daily_cli:main"
+clip-factory-discover = "clip_factory.discovery_cli:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

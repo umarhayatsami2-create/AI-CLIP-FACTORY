@@ -131,6 +131,10 @@ def _parse_candidate(page: dict, category: str) -> tuple[DiscoveryCandidate | No
         return None, "unverified_or_restricted_license"
     if not page_id or not source_url or not download or not license_url:
         return None, "missing_source_or_license_metadata"
+    if urllib.parse.urlparse(source_url).hostname != "commons.wikimedia.org":
+        return None, "untrusted_source_url"
+    if urllib.parse.urlparse(download).hostname != "upload.wikimedia.org":
+        return None, "untrusted_download_url"
     cc_by = license_name.upper().startswith("CC BY")
     attribution_required = cc_by
     raw_required = _plain(metadata.get("AttributionRequired")).casefold()

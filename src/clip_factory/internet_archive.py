@@ -318,7 +318,8 @@ def discover_and_queue(*, rights_csv: str | Path, manifest_csv: str | Path,
     for candidate in ranked:
         output_item = {
             "identifier": candidate.identifier, "title": candidate.title,
-            "creator": candidate.creator, "source_url": candidate.source_url,
+            "creator": candidate.creator, "description": candidate.description,
+            "mediatype": "movies", "source_url": candidate.source_url,
             "license_url": candidate.license_url, "license": candidate.license_name,
             "attribution_required": candidate.attribution_required,
             "file_name": candidate.file_name, "file_format": candidate.file_format,

@@ -1,5 +1,6 @@
 import csv
 import json
+import socket
 import urllib.error
 from pathlib import Path
 from urllib.parse import unquote, urlparse
@@ -35,7 +36,7 @@ def item_metadata(*, license_url="https://creativecommons.org/licenses/by/4.0/",
 
 
 def mock_requester(metadata=None, *, search=None, fail=False):
-    def request(url):
+    def request(url, **kwargs):
         parsed = urlparse(url)
         if parsed.path.endswith("/advancedsearch.php"):
             if fail:
@@ -215,3 +216,76 @@ def test_request_retries_with_backoff_then_reports_clear_failure():
                       opener=failing_opener, sleep=delays.append, random_value=lambda: 0)
     assert len(attempts) == 3
     assert delays == [0.5, 1.0]
+
+
+def test_response_body_timeout_retries_and_is_reported():
+    attempts = []
+    applied_timeouts = []
+    delays = []
+
+    class StalledResponse:
+        def __init__(self):
+            self.fp = self
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def settimeout(self, value):
+            applied_timeouts.append(value)
+
+        def recv(self, size):
+            return b""
+
+        def read1(self, size):
+            raise socket.timeout("body stalled")
+
+    def opener(request, timeout):
+        attempts.append(request.full_url)
+        return StalledResponse()
+
+    with pytest.raises(ArchiveAPIError, match="timeout 4s"):
+        _request_json(
+            "https://archive.org/metadata/stalled",
+            timeout=4, retries=2, opener=opener,
+            sleep=delays.append, random_value=lambda: 0,
+        )
+    assert len(attempts) == 2
+    assert len(applied_timeouts) == 2
+    assert all(0 < value <= 4 for value in applied_timeouts)
+    assert delays == [0.5]
+
+
+def test_metadata_timeout_skips_item_and_continues_to_next(tmp_path):
+    rights = tmp_path / "rights.csv"
+    write_rights(rights, identifier="good-item")
+    queue = tmp_path / "queue.csv"
+    queue.write_text("video_path,source_name\\n", encoding="utf-8")
+    calls = []
+
+    def requester(url, **kwargs):
+        calls.append(url)
+        parsed = urlparse(url)
+        if parsed.path.endswith("/advancedsearch.php"):
+            return {"response": {"docs": [
+                {"identifier": "slow-item"}, {"identifier": "good-item"},
+            ]}}
+        identifier = unquote(parsed.path.rsplit("/", 1)[-1])
+        if identifier == "slow-item":
+            raise ArchiveAPIError("response body timed out")
+        return item_metadata(identifier="good-item")
+
+    report = discover_and_queue(
+        rights_csv=rights, manifest_csv=queue, download_dir=tmp_path / "downloads",
+        report_path=tmp_path / "report.json", dry_run=True,
+        categories={"science": ("science",)}, requester=requester,
+    )
+    assert report["discovered"] == 2
+    assert report["eligible"] == 1
+    assert report["errors"] == [{
+        "identifier": "slow-item", "error": "response body timed out",
+    }]
+    assert any("good-item" in url for url in calls)
+    assert not (tmp_path / "downloads").exists()

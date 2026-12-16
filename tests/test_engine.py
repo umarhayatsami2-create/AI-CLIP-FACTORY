@@ -93,3 +93,27 @@ def test_process_emits_pending_review_without_publishing(tmp_path):
     assert results[0]["status"] == "pending_review"
     assert (tmp_path / "out" / "authorized_clip_01.review.json").is_file()
     assert json.loads((tmp_path / "out" / "authorized_clip_01.review.json").read_text())["status"] == "pending_review"
+
+
+
+def test_quality_check_requires_subtitles(tmp_path):
+    output = tmp_path / "fake.mp4"
+    output.write_bytes(b"data")
+    (tmp_path / "fake.srt").write_text("1\\n00:00:00,000 --> 00:00:01,000\\nCaption\\n", encoding="utf-8")
+    payload = {"streams": [{"codec_type": "video", "width": 1080, "height": 1920},
+                           {"codec_type": "audio"}],
+               "format": {"duration": "20"}}
+    with patch("clip_factory.engine._run", side_effect=[json.dumps(payload), ""]):
+        assert check_output(output)["has_subtitles"] is True
+
+
+def test_quality_check_rejects_decode_error(tmp_path):
+    output = tmp_path / "fake.mp4"
+    output.write_bytes(b"data")
+    (tmp_path / "fake.srt").write_text("caption", encoding="utf-8")
+    payload = {"streams": [{"codec_type": "video", "width": 1080, "height": 1920},
+                           {"codec_type": "audio"}],
+               "format": {"duration": "20"}}
+    with patch("clip_factory.engine._run", side_effect=[json.dumps(payload), RuntimeError("decode failed")]):
+        with pytest.raises(RuntimeError, match="decode failed"):
+            check_output(output)

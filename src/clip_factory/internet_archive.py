@@ -342,7 +342,7 @@ def discover_and_queue(*, rights_csv: str | Path, manifest_csv: str | Path,
                        retries: int = 3,
                        categories: dict[str, tuple[str, ...]] | None = None,
                        requester: Callable[..., dict] = _request_json,
-                       downloader: Callable[[ArchiveCandidate, Path], None] = _download_official,
+                       downloader: Callable[..., None] = _download_official,
                        logger: logging.Logger | None = None) -> dict:
     rights_path, queue_path = Path(rights_csv), Path(manifest_csv)
     downloads = Path(download_dir)

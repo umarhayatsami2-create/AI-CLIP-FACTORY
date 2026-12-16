@@ -227,24 +227,33 @@ def _save_rows(path: Path, fields: list[str], rows: list[dict[str, str]]) -> Non
 
 
 def _download_official(candidate: ArchiveCandidate, target: Path, *,
-                        timeout: float = 60, opener: Callable = urllib.request.urlopen) -> None:
+                        timeout: float = 60, retries: int = 3,
+                        opener: Callable = urllib.request.urlopen,
+                        sleep: Callable[[float], None] = time.sleep) -> None:
     request = urllib.request.Request(candidate.download_url, headers={"User-Agent": USER_AGENT})
     target.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        with opener(request, timeout=timeout) as response, target.open("wb") as output:
-            total = 0
-            while block := response.read(1024 * 1024):
-                total += len(block)
-                if total > candidate.file_size:
-                    raise ValueError("Downloaded file exceeds the API-reported size.")
-                output.write(block)
-    except Exception:
-        target.unlink(missing_ok=True)
-        raise
-    if not target.is_file() or target.stat().st_size != candidate.file_size:
-        target.unlink(missing_ok=True)
-        raise ValueError("Downloaded file size does not match Internet Archive metadata.")
-
+    last_error: Exception | None = None
+    for attempt in range(retries):
+        try:
+            target.unlink(missing_ok=True)
+            with opener(request, timeout=timeout) as response, target.open("wb") as output:
+                total = 0
+                while block := response.read(1024 * 1024):
+                    total += len(block)
+                    if total > candidate.file_size:
+                        raise ValueError("Downloaded file exceeds the API-reported size.")
+                    output.write(block)
+            if not target.is_file() or target.stat().st_size != candidate.file_size:
+                raise ValueError("Downloaded file size does not match Internet Archive metadata.")
+            return
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+            last_error = exc
+            target.unlink(missing_ok=True)
+            if attempt + 1 < retries:
+                sleep(min(8.0, 0.5 * (2 ** attempt)))
+    raise ArchiveAPIError(
+        f"Internet Archive file download failed after {retries} attempts: {last_error}"
+    ) from last_error
 
 def discover_and_queue(*, rights_csv: str | Path, manifest_csv: str | Path,
                        download_dir: str | Path, report_path: str | Path,

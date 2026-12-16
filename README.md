@@ -1,62 +1,52 @@
 # AI-CLIP-FACTORY
 
-A rights-gated foundation for a future automated clipping workflow targeting up to **3 clips per day**. This repository currently includes the permission register and a Python checker; video processing, discovery, cloud scheduling, Drive delivery, and publishing are not implemented.
+A local, rights-gated video clipping tool for creator-provided files. It transcribes locally, selects transcript moments, renders 9:16 clips with subtitles, checks output quality, and leaves every clip awaiting human review.
 
 ## Safety and cost rules
 
-- Process only footage whose documented permission explicitly allows editing and reposting.
-- Never infer permission from public availability, a hashtag, or platform presence.
-- No paid APIs, AI credits, subscriptions, billing, or automatic upgrades.
-- Stop safely when local resources are insufficient. Three clips per day cannot be guaranteed.
-- Never bypass DRM, access controls, paywalls, or platform download restrictions.
+- Every input must match exactly one approved source and documented permission for editing and reposting in `config/approved_sources.csv`.
+- The tool never downloads footage, bypasses restrictions, publishes clips, or runs in the cloud.
+- Faster-Whisper runs locally on CPU. Its model weights are downloaded by the user the first time they run it; no paid service or API is involved.
+- FFmpeg and FFprobe must be installed separately from a trusted FFmpeg distribution.
+- No paid APIs, subscriptions, credits, billing, or automatic purchases.
 
-## What is included
+## Windows setup
 
-- `config/approved_sources.csv`: empty-by-default rights register.
-- `src/clip_factory/rights.py`: fail-closed permission check for a source and local file.
-- `config/settings.toml`: explicit permission requirements.
-- `tests/`: basic checks for approval, evidence, use permissions, expiry, and invalid inputs.
-
-The checker does not download, edit, or publish videos.
-
-## Beginner setup
-
-Install Python 3.10 or newer. In a terminal, from the repository folder:
+Install Python 3.10+, Git, and FFmpeg. Confirm `ffmpeg -version` and `ffprobe -version` work in PowerShell. Then, from this repository folder:
 
 ```powershell
 py -m venv .venv
 .venv\Scripts\Activate.ps1
-python -m pip install -e ".[test]"
+python -m pip install -e ".[test,transcription]"
 python -m pytest
 ```
 
-On macOS or Linux, activate with `source .venv/bin/activate`.
+The first transcription run downloads the open-source Faster-Whisper model weights (default: `base`) to the local machine. This uses network access but no paid API or account. Keep adequate disk space available.
 
-## Registering permission
+## Approve a source
 
-Add a row to `config/approved_sources.csv` only after receiving permission and saving its evidence. Keep the evidence reachable (for example, a written permission record) and record its reference in `permission_evidence`. Use an unambiguous source name. The columns are:
+The register is empty by default. Add a row only after documenting permission. Required fields include a verifiable permission reference, source URL, explicit `edit` and `repost` uses, and `approved=true` after a person reviews the evidence. Record any expiry date and attribution requirements. The software checks these declarations but cannot verify the authenticity or legal sufficiency of evidence.
 
-- `source_name`: exact creator/source label used by the checker.
-- `platform`, `channel_url`: platform and source/channel URL.
-- `permission_type`, `permission_evidence`: what grants permission and a verifiable evidence reference.
-- `allowed_use`: include both `edit` and `repost` only when each is explicitly allowed.
-- `attribution_required`: whether attribution is required.
-- `approved`: set to `true` only after a person verifies the evidence and allowed uses.
-- `notes`: restrictions or attribution wording.
-- `expires_on`: optional expiry date in `YYYY-MM-DD` format.
+## Import and create clips
 
-A CSV entry is a record of the human verification; the code cannot independently verify that linked evidence is authentic or legally sufficient. Empty, ambiguous, expired, or incomplete entries are rejected.
-
-## Calling the permission gate
-
-From the repository root, after activating the virtual environment:
+1. Obtain a video file directly from a creator who has authorized its use. Do not use this tool to download from a platform.
+2. Add and review that source's rights record as described above.
+3. In PowerShell, activate the environment and run:
 
 ```powershell
-python -c "from clip_factory.rights import authorize_video_file; authorize_video_file('inputs/example.mp4', 'Approved Creator', 'config/approved_sources.csv')"
+clip-factory "C:\Videos\creator-provided.mp4" --source "Approved Creator" --rights config/approved_sources.csv --output outputs --count 3 --min-seconds 15 --max-seconds 60
 ```
 
-Only add video-processing code that calls `authorize_video_file` before opening or transforming the footage.
+The tool checks rights before invoking FFmpeg, FFprobe, or transcription. It emits MP4 clips, SRT subtitles, and a JSON review record for each result. Outputs are 1080x1920, with subtitles burned in and also provided as SRT sidecars.
 
-## Future direction
+Selection ranks transcript windows by configurable keyword hits and speech density, avoids overlapping selected windows, and returns up to the requested count. Customize ranking terms with repeated `--keyword` options; this replaces the defaults.
 
-After this foundation is reviewed, the next implementation step is a local-only workflow for creator-provided files, followed by transcription, moment selection, vertical rendering, and quality checks. Cloud scheduling, Drive integration, and platform publishing are separate future work and are not enabled here.
+## Human review
+
+Every review JSON has `"status": "pending_review"`. Inspect the clip, subtitles, context, rights, attribution, and quality yourself before treating it as approved. This tool does not approve or publish clips.
+
+Quality checks verify that each rendered file is non-empty, has 1080x1920 video, a positive duration, and an audio stream. A failed check raises an error; review JSON is written only after a clip passes.
+
+## Current scope
+
+This is a local processing tool only. There is no source discovery, cloud scheduling, Google Drive integration, or publishing.

@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import random
+import socket
 import tempfile
 import time
 import urllib.error
@@ -82,22 +83,82 @@ class ArchiveCandidate:
         return DOWNLOAD_URL + urllib.parse.quote(self.identifier, safe="") + "/" + urllib.parse.quote(self.file_name, safe="/")
 
 
+def _response_socket(response: object):
+    pending = [response]
+    seen: set[int] = set()
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if callable(getattr(current, "settimeout", None)) and callable(getattr(current, "recv", None)):
+            return current
+        for attribute in ("fp", "raw", "_sock", "sock"):
+            child = getattr(current, attribute, None)
+            if child is not None:
+                pending.append(child)
+    return None
+
+
+def _response_reader(response: object):
+    candidates = [response, getattr(response, "fp", None)]
+    for candidate in candidates:
+        read1 = getattr(candidate, "read1", None)
+        if callable(read1):
+            return read1
+    read = getattr(response, "read", None)
+    if callable(read):
+        return lambda size: read(1)
+    raise ArchiveAPIError("Internet Archive returned an unreadable response body.")
+
+
+def _read_response_body(response: object, *, deadline: float,
+                        monotonic: Callable[[], float], max_bytes: int = 32 * 1024 * 1024) -> bytes:
+    connection_socket = _response_socket(response)
+    if connection_socket is None:
+        raise ArchiveAPIError("Cannot enforce a response-body timeout for this connection.")
+    reader = _response_reader(response)
+    body = bytearray()
+    while True:
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Internet Archive response body exceeded the total request timeout.")
+        connection_socket.settimeout(remaining)
+        chunk = reader(64 * 1024)
+        if monotonic() > deadline:
+            raise TimeoutError("Internet Archive response body exceeded the total request timeout.")
+        if not chunk:
+            return bytes(body)
+        body.extend(chunk)
+        if len(body) > max_bytes:
+            raise ArchiveAPIError(f"Internet Archive API response exceeded {max_bytes} bytes.")
+
+
 def _request_json(url: str, *, timeout: float = 20, retries: int = 3,
                   opener: Callable = urllib.request.urlopen,
                   sleep: Callable[[float], None] = time.sleep,
-                  random_value: Callable[[], float] = random.random) -> dict:
+                  random_value: Callable[[], float] = random.random,
+                  monotonic: Callable[[], float] = time.monotonic) -> dict:
+    if timeout <= 0:
+        raise ValueError("Request timeout must be positive.")
+    if not 1 <= retries <= 5:
+        raise ValueError("Retries must be between 1 and 5.")
     last_error: Exception | None = None
     for attempt in range(retries):
+        deadline = monotonic() + timeout
         try:
             request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
             with opener(request, timeout=timeout) as response:
-                return json.loads(response.read().decode("utf-8"))
-        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+                body = _read_response_body(response, deadline=deadline, monotonic=monotonic)
+            return json.loads(body.decode("utf-8"))
+        except (urllib.error.URLError, TimeoutError, socket.timeout, OSError, json.JSONDecodeError) as exc:
             last_error = exc
             if attempt + 1 < retries:
                 sleep(min(8.0, (0.5 * (2 ** attempt)) + random_value() * 0.25))
-    raise ArchiveAPIError(f"Internet Archive request failed after {retries} attempts: {last_error}") from last_error
-
+    raise ArchiveAPIError(
+        f"Internet Archive request to {url} failed after {retries} attempts "
+        f"(timeout {timeout:g}s): {last_error}"
+    ) from last_error
 
 def _license_from_url(value: str) -> tuple[str, bool] | None:
     try:

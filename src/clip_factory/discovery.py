@@ -148,7 +148,7 @@ def _search_url(query: str, limit: int) -> str:
     params = {
         "action": "query",
         "generator": "search",
-        "gsrsearch": f"{query} filemime:video",
+        "gsrsearch": f"{query} filetype:video",
         "gsrnamespace": "6",
         "gsrlimit": str(limit),
         "prop": "imageinfo",
@@ -271,18 +271,18 @@ def discover_and_queue(*, rights_csv: str | Path, manifest_csv: str | Path,
         if dry_run:
             continue
         if candidate.source_name in known_sources:
-            report["rejections"] += 1
+            report["rejected"] += 1
             report["rejections"].append({"title": candidate.title, "reason": "already_registered"})
             continue
         extension = Path(urllib.parse.urlparse(candidate.download_url).path).suffix.lower()
         if extension not in {".webm", ".ogv", ".ogg", ".mp4", ".mkv", ".mov"}:
-            report["rejections"] += 1
+            report["rejected"] += 1
             report["rejections"].append({"title": candidate.title, "reason": "unsupported_video_extension"})
             continue
         digest = hashlib.sha256(str(candidate.page_id).encode()).hexdigest()[:12]
         local_path = (downloads / f"commons-{candidate.page_id}-{digest}{extension}").resolve()
         if str(local_path).casefold() in known_paths:
-            report["rejections"] += 1
+            report["rejected"] += 1
             report["rejections"].append({"title": candidate.title, "reason": "already_queued"})
             continue
         rights_row = {

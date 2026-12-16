@@ -108,6 +108,9 @@ def run_daily(manifest: str | Path, rights_csv: str | Path, output_dir: str | Pa
             except RightsError as exc:
                 report["rejected"] += 1
                 report["errors"].append(f"{entry.get('video_path', '')}: rights rejected: {exc}")
+            except ValueError as exc:
+                report["rejected"] += 1
+                report["errors"].append(f"{entry.get('video_path', '')}: quality/input rejected: {exc}")
             except Exception as exc:
                 report["errors"].append(f"{entry.get('video_path', '')}: {type(exc).__name__}: {exc}")
     finally:
@@ -150,3 +153,9 @@ def approve_review(review_path: str | Path, state_path: str | Path,
         if Path(item.get("review_file", "")).resolve() == review_file.resolve():
             item["status"] = "approved"
     _save_state(state_file, state)
+    report_file = review_file.parent / f"daily-report-{day}.json"
+    if report_file.is_file():
+        report = json.loads(report_file.read_text(encoding="utf-8"))
+        report["approved"] = len(approvals)
+        report["pending_review"] = max(0, report.get("pending_review", 0) - 1)
+        report_file.write_text(json.dumps(report, indent=2), encoding="utf-8")

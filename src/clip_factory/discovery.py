@@ -86,8 +86,28 @@ class DiscoveryCandidate:
         return f"Wikimedia Commons:{self.page_id}"
 
 
-def _license_allowed(name: str) -> bool:
-    return bool(LICENSE_RE.fullmatch(name.strip()))
+def _license_allowed(name: str, license_url: str) -> bool:
+    if not LICENSE_RE.fullmatch(name.strip()):
+        return False
+    parsed = urllib.parse.urlparse(license_url)
+    normalized = name.strip().upper()
+    if normalized.startswith("CC BY-SA "):
+        expected_path = "/licenses/by-sa/" + normalized.removeprefix("CC BY-SA ")
+    elif normalized.startswith("CC BY "):
+        expected_path = "/licenses/by/" + normalized.removeprefix("CC BY ")
+    elif normalized == "CC0 1.0":
+        expected_path = "/publicdomain/zero/1.0"
+    elif normalized.startswith(("PUBLIC DOMAIN", "PD-")):
+        return parsed.scheme == "https" and parsed.hostname in {
+            "commons.wikimedia.org", "creativecommons.org",
+        } and ("publicdomain" in parsed.path or "wiki" in parsed.path)
+    else:
+        return False
+    return (
+        parsed.scheme == "https"
+        and parsed.hostname == "creativecommons.org"
+        and parsed.path.rstrip("/").endswith(expected_path)
+    )
 
 
 def _parse_candidate(page: dict, category: str) -> tuple[DiscoveryCandidate | None, str | None]:
@@ -107,7 +127,7 @@ def _parse_candidate(page: dict, category: str) -> tuple[DiscoveryCandidate | No
     attribution = _plain(metadata.get("Attribution")) or credit or creator
     usage = _plain(metadata.get("UsageTerms"))
     permission = _plain(metadata.get("Permission"))
-    if not _license_allowed(license_name):
+    if not _license_allowed(license_name, license_url):
         return None, "unverified_or_restricted_license"
     if not page_id or not source_url or not download or not license_url:
         return None, "missing_source_or_license_metadata"

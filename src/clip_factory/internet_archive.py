@@ -320,8 +320,9 @@ def _download_official(candidate: ArchiveCandidate, target: Path, *,
 def discover_and_queue(*, rights_csv: str | Path, manifest_csv: str | Path,
                        download_dir: str | Path, report_path: str | Path,
                        dry_run: bool = False, per_query: int = 5,
+                       request_timeout: float = 20, retries: int = 3,
                        categories: dict[str, tuple[str, ...]] | None = None,
-                       requester: Callable[[str], dict] = _request_json,
+                       requester: Callable[..., dict] = _request_json,
                        downloader: Callable[[ArchiveCandidate, Path], None] = _download_official,
                        logger: logging.Logger | None = None) -> dict:
     rights_path, queue_path = Path(rights_csv), Path(manifest_csv)
@@ -334,7 +335,11 @@ def discover_and_queue(*, rights_csv: str | Path, manifest_csv: str | Path,
     for category, queries in category_queries.items():
         for query in queries:
             try:
-                payload = requester(_advanced_search_url(query, per_query))
+                if logger:
+                    logger.info(json.dumps({"event": "search_started", "category": category,
+                                            "query": query}))
+                payload = requester(_advanced_search_url(query, per_query),
+                                    timeout=request_timeout, retries=retries)
                 docs = ((payload.get("response") or {}).get("docs") or [])
                 discovered += len(docs)
                 for doc in docs:
@@ -343,10 +348,17 @@ def discover_and_queue(*, rights_csv: str | Path, manifest_csv: str | Path,
                         rejected.append({"identifier": "", "reason": "missing_identifier"})
                         continue
                     try:
-                        details = requester(_metadata_url(identifier))
+                        if logger:
+                            logger.info(json.dumps({"event": "metadata_started",
+                                                    "identifier": identifier, "category": category}))
+                        details = requester(_metadata_url(identifier),
+                                            timeout=request_timeout, retries=retries)
                         candidate, reason = _candidate_from_metadata(identifier, details, category)
                     except ArchiveAPIError as exc:
                         errors.append({"identifier": identifier, "error": str(exc)})
+                        if logger:
+                            logger.error(json.dumps({"event": "metadata_error",
+                                                     "identifier": identifier, "error": str(exc)}))
                         continue
                     if reason:
                         rejected.append({"identifier": identifier, "reason": reason})

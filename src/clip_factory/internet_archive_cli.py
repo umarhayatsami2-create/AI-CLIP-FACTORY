@@ -28,6 +28,10 @@ def main() -> None:
     parser.add_argument("--downloads", type=Path, default=Path("inputs/internet-archive"))
     parser.add_argument("--report", type=Path, default=Path("reports/internet-archive-latest.json"))
     parser.add_argument("--per-query", type=int, default=5)
+    parser.add_argument("--request-timeout", type=float, default=20,
+                        help="Total seconds allowed per API request, including response body reads.")
+    parser.add_argument("--retries", type=int, default=3,
+                        help="Retry attempts per request (maximum 5).")
     parser.add_argument("--category", action="append", choices=sorted(CATEGORIES),
                         help="Limit categories; repeat to choose several.")
     parser.add_argument("--dry-run", action="store_true",
@@ -35,6 +39,10 @@ def main() -> None:
     args = parser.parse_args()
     if not 1 <= args.per_query <= 50:
         parser.error("--per-query must be between 1 and 50")
+    if args.request_timeout <= 0:
+        parser.error("--request-timeout must be positive")
+    if not 1 <= args.retries <= 5:
+        parser.error("--retries must be between 1 and 5")
     categories = {key: CATEGORIES[key] for key in args.category} if args.category else CATEGORIES
     logger = logging.getLogger("clip_factory.internet_archive")
     logger.setLevel(logging.INFO)
@@ -46,6 +54,7 @@ def main() -> None:
             rights_csv=args.rights, manifest_csv=args.manifest,
             download_dir=args.downloads, report_path=args.report,
             dry_run=args.dry_run, per_query=args.per_query,
+            request_timeout=args.request_timeout, retries=args.retries,
             categories=categories, logger=logger,
         )
     except Exception as exc:

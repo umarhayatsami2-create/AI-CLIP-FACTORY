@@ -288,62 +288,75 @@ def discover_and_queue(*, rights_csv: str | Path, manifest_csv: str | Path,
                 if logger:
                     logger.error(json.dumps({"event": "search_error", "query": query, "error": str(exc)}))
     ranked = sorted(candidates.values(), key=lambda item: (-item.score, item.identifier))
+    rights_rows = _load_rows(rights_path, RIGHTS_FIELDS)
+    queue_rows = _load_rows(queue_path, QUEUE_FIELDS)
+    registered = {row["source_name"]: row for row in rights_rows}
+    queued_sources = {row["source_name"].casefold() for row in queue_rows}
+    queued_paths = {str(Path(row["video_path"]).resolve()).casefold()
+                    for row in queue_rows if row["video_path"]}
     report = {
         "source": "Internet Archive",
         "dry_run": dry_run,
         "discovered": discovered,
-        "eligible": len(ranked),
+        "eligible": 0,
         "rejected": len(rejected),
         "queued": 0,
         "rejections": rejected,
         "errors": errors,
         "items": [],
     }
-    if dry_run:
-        report["items"] = [{
-            "identifier": c.identifier, "title": c.title, "creator": c.creator,
-            "source_url": c.source_url, "license_url": c.license_url,
-            "license": c.license_name, "attribution_required": c.attribution_required,
-            "file_name": c.file_name, "file_format": c.file_format,
-            "file_size": c.file_size, "score": c.score,
-            "rights_gate": "requires matching manually approved rights-register entry",
-        } for c in ranked]
-    else:
-        rights_rows = _load_rows(rights_path, RIGHTS_FIELDS)
-        queue_rows = _load_rows(queue_path, QUEUE_FIELDS)
-        registered = {row["source_name"]: row for row in rights_rows}
-        queued_sources = {row["source_name"].casefold() for row in queue_rows}
-        queued_paths = {str(Path(row["video_path"]).resolve()).casefold() for row in queue_rows if row["video_path"]}
-        for candidate in ranked:
+    queueable: list[tuple[ArchiveCandidate, Path]] = []
+    for candidate in ranked:
+        output_item = {
+            "identifier": candidate.identifier, "title": candidate.title,
+            "creator": candidate.creator, "source_url": candidate.source_url,
+            "license_url": candidate.license_url, "license": candidate.license_name,
+            "attribution_required": candidate.attribution_required,
+            "file_name": candidate.file_name, "file_format": candidate.file_format,
+            "file_size": candidate.file_size, "score": candidate.score,
+            "rights_gate": "not authorized",
+        }
+        row = registered.get(candidate.source_name)
+        try:
+            if not row:
+                raise RightsError("Manual approval is required in the rights register.")
+            authorize_video(candidate.source_name, rights_path)
+            if row["platform"].casefold() != "internet archive":
+                raise RightsError("Rights register platform does not match Internet Archive.")
+            if row["channel_url"].rstrip("/") != candidate.source_url.rstrip("/"):
+                raise RightsError("Rights register source URL does not match this item.")
+            if row["permission_type"].strip().casefold() != candidate.license_name.casefold():
+                raise RightsError("Rights register license does not match current item metadata.")
+            if row["permission_evidence"].strip().rstrip("/") != candidate.license_url.strip().rstrip("/"):
+                raise RightsError("Rights evidence URL does not match the item license metadata.")
+        except RightsError as exc:
+            report["rejected"] += 1
+            report["rejections"].append({"identifier": candidate.identifier,
+                                         "reason": "rights_not_approved", "detail": str(exc)})
+            output_item["rights_gate"] = str(exc)
+            report["items"].append(output_item)
+            continue
+        extension = Path(candidate.file_name).suffix.lower()
+        filename = f"ia-{hashlib.sha256(candidate.identifier.encode()).hexdigest()[:16]}{extension}"
+        local_path = (downloads / filename).resolve()
+        if candidate.source_name.casefold() in queued_sources or str(local_path).casefold() in queued_paths:
+            report["rejected"] += 1
+            report["rejections"].append({"identifier": candidate.identifier, "reason": "already_queued"})
+            output_item["rights_gate"] = "approved; already queued"
+            report["items"].append(output_item)
+            continue
+        report["eligible"] += 1
+        output_item["rights_gate"] = "manually approved"
+        if not dry_run:
+            queueable.append((candidate, local_path))
+        report["items"].append(output_item)
+    if not dry_run:
+        for candidate, local_path in queueable:
+            temporary = local_path.with_suffix(local_path.suffix + ".part")
             try:
-                row = registered.get(candidate.source_name)
-                if not row:
-                    raise RightsError("No manually approved rights-register entry for this Internet Archive item.")
                 authorize_video(candidate.source_name, rights_path)
-                if row["platform"].casefold() != "internet archive":
-                    raise RightsError("Rights register platform does not match Internet Archive.")
-                if row["channel_url"].rstrip("/") != candidate.source_url.rstrip("/"):
-                    raise RightsError("Rights register source URL does not match this item.")
-                if row["permission_type"].strip().casefold() != candidate.license_name.casefold():
-                    raise RightsError("Rights register license does not match current item metadata.")
-                if row["permission_evidence"].strip().rstrip("/") != candidate.license_url.strip().rstrip("/"):
-                    raise RightsError("Rights evidence URL does not match the item license metadata.")
-                if candidate.source_name.casefold() in queued_sources:
-                    rejected.append({"identifier": candidate.identifier, "reason": "already_queued"})
-                    report["rejected"] += 1
-                    continue
-                extension = Path(candidate.file_name).suffix.lower()
-                filename = f"ia-{hashlib.sha256(candidate.identifier.encode()).hexdigest()[:16]}{extension}"
-                local_path = (downloads / filename).resolve()
-                if str(local_path).casefold() in queued_paths:
-                    rejected.append({"identifier": candidate.identifier, "reason": "already_queued"})
-                    report["rejected"] += 1
-                    continue
-                authorize_video(candidate.source_name, rights_path)
-                temporary = local_path.with_suffix(local_path.suffix + ".part")
                 downloader(candidate, temporary)
-                authorize_video_file(local_path if local_path.exists() else temporary,
-                                     candidate.source_name, rights_path)
+                authorize_video_file(temporary, candidate.source_name, rights_path)
                 os.replace(temporary, local_path)
                 authorize_video_file(local_path, candidate.source_name, rights_path)
                 queue_rows.append({"video_path": str(local_path), "source_name": candidate.source_name})
@@ -351,23 +364,15 @@ def discover_and_queue(*, rights_csv: str | Path, manifest_csv: str | Path,
                 queued_sources.add(candidate.source_name.casefold())
                 queued_paths.add(str(local_path).casefold())
                 report["queued"] += 1
-                report["items"].append({"identifier": candidate.identifier, "title": candidate.title,
-                                        "source_url": candidate.source_url, "file_name": candidate.file_name,
-                                        "license": candidate.license_name, "queued_path": str(local_path)})
                 if logger:
                     logger.info(json.dumps({"event": "queued", "identifier": candidate.identifier,
                                             "license": candidate.license_name}))
-            except RightsError as exc:
-                rejected.append({"identifier": candidate.identifier, "reason": "rights_not_approved",
-                                 "detail": str(exc)})
-                report["rejected"] += 1
-            except (OSError, ValueError, ArchiveAPIError) as exc:
-                errors.append({"identifier": candidate.identifier, "error": str(exc)})
+            except (OSError, ValueError, ArchiveAPIError, RightsError) as exc:
+                report["errors"].append({"identifier": candidate.identifier, "error": str(exc)})
+                temporary.unlink(missing_ok=True)
                 if logger:
                     logger.error(json.dumps({"event": "item_error", "identifier": candidate.identifier,
                                              "error": str(exc)}))
-    report["rejections"] = rejected
-    report["errors"] = errors
     report_file = Path(report_path)
     report_file.parent.mkdir(parents=True, exist_ok=True)
     report_file.write_text(json.dumps(report, indent=2), encoding="utf-8")

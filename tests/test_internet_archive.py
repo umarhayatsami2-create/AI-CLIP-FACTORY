@@ -27,7 +27,8 @@ def item_metadata(*, license_url="https://creativecommons.org/licenses/by/4.0/",
             "licenseurl": license_url,
         },
         "files": files if files is not None else [
-            {"name": "sample.mp4", "format": "MPEG4", "size": "4096"},
+            {"name": "sample.mp4", "format": "MPEG4", "size": "4096",
+             "private": "false", "access-restricted": "false"},
             {"name": "notes.txt", "format": "Text", "size": "200"},
         ],
     }

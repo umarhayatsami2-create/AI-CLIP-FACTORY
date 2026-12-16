@@ -91,3 +91,34 @@ Optionally restrict categories by repeating `--category`, for example `--categor
 Schedule discovery locally in Windows Task Scheduler: create a daily task, set **Program/script** to `<repo>\\.venv\\Scripts\\clip-factory-discover.exe`, set **Start in** to the repository root, and add arguments such as `--report reports/discovery-latest.json --per-query 5`. Enable **Run task as soon as possible after a scheduled start is missed**. The computer must be on and available when the task runs. Discovery logs are structured JSON lines; the discovery report is JSON.
 
 There is no cloud scheduling, social publishing, or Drive integration.
+
+## Internet Archive discovery
+
+The Internet Archive connector uses its official [Advanced Search API](https://archive.org/advancedsearch.php) and [Metadata API](https://archive.org/developers/metadata.html). Search covers the configured funny, animals, entertainment, science, technology, sports, education, unusual-events, and storytelling categories. It reads item identifiers, titles, creators, descriptions, license URLs, item access flags, and downloadable file names, formats, and sizes.
+
+Public access does not grant reuse rights. Internet Archive explains that uploader-provided rights information is not guaranteed and that users must ensure reuse is lawful ([Internet Archive FAQ](https://help.archive.org/help/rights/)). Therefore this connector does not add to or modify the rights register and never auto-approves items. A candidate becomes eligible for queueing only when the existing register already has a human-reviewed approved row matching the exact Internet Archive identifier, source URL, allowlisted license name, license evidence URL, and edit/repost permissions. Missing or incompatible licenses, missing creator attribution for attribution-required licenses, restricted items, and unapproved rights rows are rejected.
+
+For an item you have personally reviewed and are authorized to reuse, add a row to `config/approved_sources.csv` with:
+- `source_name`: `Internet Archive:ITEM_IDENTIFIER`
+- `platform`: `Internet Archive`
+- `channel_url`: `https://archive.org/details/ITEM_IDENTIFIER`
+- `permission_type`: exact detected license, such as `CC BY 4.0`
+- `permission_evidence`: exact license URL returned in the discovery report
+- `allowed_use`: `edit repost` only if your review confirms both permissions
+- `approved`: `true` only after your manual rights review
+
+Preview search results and rights-gate decisions without downloads or local CSV changes:
+
+```powershell
+clip-factory-ia-discover --dry-run --report reports/ia-preview.json --per-query 5
+```
+
+Run discovery and queue only manually approved items:
+
+```powershell
+clip-factory-ia-discover --report reports/ia-latest.json --per-query 5
+```
+
+Limit categories with repeated options such as `--category animals --category science`. The connector only downloads listed video files through the official `archive.org/download/` endpoint, with timeouts, retry backoff, and file-size verification. It checks the approved rights row before download and rechecks file authorization before queueing. The production engine applies the rights gate again before processing. Structured JSON reports include discovered, eligible, rejected, queued, and error details. No Internet Archive credentials or paid APIs are used.
+
+Internet Archive search and metadata availability depend on network access and public item metadata. Only explicitly supported Creative Commons BY/BY-SA, CC0, and Public Domain Mark URLs are accepted; other licenses are rejected by default.

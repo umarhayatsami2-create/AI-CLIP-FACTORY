@@ -132,3 +132,30 @@ def test_instagram_schedule_requires_https_media_url(tmp_path):
         schedule_post(review_path=review, rights_csv=rights, platform="instagram",
                       schedule_at=future.isoformat(), authorized_by_operator=True,
                       instagram_media_url="C:/local/clip.mp4")
+
+
+def test_review_files_cannot_escape_output_folder(tmp_path):
+    review, rights, _ = approved_clip(tmp_path)
+    outside = tmp_path.parent / "outside.mp4"
+    outside.write_bytes(b"not an approved output")
+    record = json.loads(review.read_text(encoding="utf-8"))
+    record["video_file"] = "../outside.mp4"
+    review.write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(PublishError, match="must stay inside the output folder"):
+        schedule_post(review_path=review, rights_csv=rights, platform="youtube",
+                      schedule_at=(datetime.now(timezone.utc)+timedelta(days=1)).isoformat(),
+                      authorized_by_operator=True)
+
+
+def test_interrupted_submission_is_reported_for_reconciliation(tmp_path):
+    jobs_path = tmp_path / "jobs.json"
+    job = {
+        "job_id": "interrupted", "status": "submitting",
+        "scheduled_at": datetime.now(timezone.utc).isoformat(),
+    }
+    jobs_path.write_text(json.dumps({"jobs": {"interrupted": job}}), encoding="utf-8")
+    report = run_due_jobs(jobs_path=jobs_path)
+    assert report["results"] == [{
+        "job_id": "interrupted", "status": "needs_reconciliation",
+        "error": "Previous run ended during submission; inspect the platform before retrying.",
+    }]

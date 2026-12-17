@@ -20,7 +20,7 @@ from typing import Callable
 
 from .rights import authorize_video_file
 
-YOUTUBE_UPLOAD = "https://www.googleapis.com/upload/youtube/v3/videos"
+YOUTUBE_UPLOAD = "https://youtube.googleapis.com/upload/youtube/v3/videos"
 TIKTOK_CREATOR_INFO = "https://open.tiktokapis.com/v2/post/publish/creator_info/query/"
 TIKTOK_INIT = "https://open.tiktokapis.com/v2/post/publish/video/init/"
 TIKTOK_STATUS = "https://open.tiktokapis.com/v2/post/publish/status/fetch/"
@@ -152,7 +152,7 @@ def schedule_post(*, review_path: str | Path, rights_csv: str | Path, platform: 
 
 def _api_json(url: str, *, method: str = "POST", token: str, body: dict | None = None,
               opener: Callable = urllib.request.urlopen) -> dict:
-    payload = json.dumps(body or {}).encode("utf-8")
+    payload = json.dumps(body or {}).encode("utf-8") if method != "GET" else None
     request = urllib.request.Request(url, data=payload, method=method, headers={
         "Authorization": f"Bearer {token}", "Content-Type": "application/json",
         "Accept": "application/json",
@@ -220,6 +220,9 @@ def _tiktok_publish(context: dict, token: str, title: str, caption: str,
     }, opener=opener)
     data = init.get("data") or {}
     upload_url = data.get("upload_url")
+    upload_host = urllib.parse.urlparse(upload_url or "")
+    if upload_host.scheme != "https" or upload_host.hostname != "open-upload.tiktokapis.com":
+        raise PublishError("TikTok returned an upload URL outside its official upload host.")
     publish_id = data.get("publish_id")
     if not upload_url or not publish_id:
         raise PublishError("TikTok did not return upload and publish identifiers.")

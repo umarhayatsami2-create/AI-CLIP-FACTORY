@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from clip_factory.http_utils import HTTPClientError
 from clip_factory.nasa import discover_and_queue, discover_candidates
 
 
@@ -28,7 +29,7 @@ def nasa_requester(items=None, *, assets=None, fail_asset_ids=()):
             return {"collection": {"items": items or [search_item()]}}
         nasa_id = parsed.path.rsplit("/", 1)[-1]
         if nasa_id in fail_asset_ids:
-            raise RuntimeError("mock asset metadata failure")
+            raise HTTPClientError("mock asset metadata failure")
         return (assets or {}).get(nasa_id, {
             "collection": {"items": [{
                 "href": f"https://images-assets.nasa.gov/video/{nasa_id}/{nasa_id}~orig.mp4",
@@ -60,7 +61,7 @@ def test_nasa_discovery_uses_official_search_and_asset_api_and_reports_metadata(
     requests = []
     def requester(url, **kwargs):
         requests.append(url)
-        return nasa_requester() (url, **kwargs)
+        return nasa_requester()(url, **kwargs)
     candidates, rejected, discovered, errors = discover_candidates(
         categories={"science": ("science",)}, requester=requester,
     )
@@ -110,7 +111,6 @@ def test_nasa_download_requires_manual_rights_and_uses_official_asset_host(tmp_p
     assert report["eligible"] == 1 and report["queued"] == 1
     assert calls == ["https://images-assets.nasa.gov/video/NASA-1/NASA-1~orig.mp4"]
     assert report["items"][0]["attribution_required"] is True
-    assert rights_file.read_text(encoding="utf-8") if False else True
     with queue.open(newline="", encoding="utf-8") as handle:
         assert len(list(csv.DictReader(handle))) == 1
 

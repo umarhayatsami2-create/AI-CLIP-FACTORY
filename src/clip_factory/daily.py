@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Callable
 
 from .engine import ClipConfig, process_video
+from .file_lock import LockBusy, acquire_process_lock, process_is_alive, release_process_lock
 from .rights import RightsError, authorize_video_file
 
 DAILY_TARGET = 3
@@ -56,16 +57,21 @@ def run_daily(manifest: str | Path, rights_csv: str | Path, output_dir: str | Pa
               "pending_review": 0, "errors": []}
     lock_path = ledger_path.with_suffix(ledger_path.suffix + ".lock")
     try:
-        lock_fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-    except FileExistsError:
-        report["errors"].append("Another daily run holds the lock.")
+        lock_fd, stale_lock_recovered = acquire_process_lock(lock_path)
+    except LockBusy as exc:
+        report["errors"].append(str(exc))
         return report
-    os.close(lock_fd)
     if day_state.get("running"):
-        lock_path.unlink(missing_ok=True)
-        report["errors"].append("Another daily run is already marked active.")
-        return report
+        old_pid = day_state.get("running_pid")
+        if stale_lock_recovered or not process_is_alive(old_pid):
+            day_state["running"] = False
+            day_state.pop("running_pid", None)
+        else:
+            release_process_lock(lock_path, lock_fd)
+            report["errors"].append(f"Daily run is already active in process {old_pid}.")
+            return report
     day_state["running"] = True
+    day_state["running_pid"] = os.getpid()
     _save_state(ledger_path, state)
     try:
         with manifest_path.open("r", encoding="utf-8-sig", newline="") as handle:
@@ -115,9 +121,10 @@ def run_daily(manifest: str | Path, rights_csv: str | Path, output_dir: str | Pa
                 report["errors"].append(f"{entry.get('video_path', '')}: {type(exc).__name__}: {exc}")
     finally:
         day_state["running"] = False
+        day_state.pop("running_pid", None)
         day_state["last_report"] = report
         _save_state(ledger_path, state)
-        lock_path.unlink(missing_ok=True)
+        release_process_lock(lock_path, lock_fd)
     report["approved"] = len(day_state.get("approved", []))
     report["pending_review"] = sum(
         item.get("status") == "pending_review" for item in day_state["items"].values()

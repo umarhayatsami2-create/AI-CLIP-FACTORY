@@ -3,17 +3,21 @@ import json
 import socket
 import urllib.error
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 import pytest
 
 from clip_factory.internet_archive import (
-    ArchiveAPIError, ArchiveCandidate, _download_official, _request_json, discover_and_queue,
+    ArchiveAPIError, ArchiveCandidate, LICENSE_PATHS, _advanced_search_url,
+    _download_official, _request_json, discover_and_queue,
 )
 
 
 def search_result(identifier="sample-item"):
-    return {"response": {"docs": [{"identifier": identifier, "title": "Science animal story"}]}}
+    return {"response": {"docs": [{
+        "identifier": identifier,
+        "title": "Funny animals entertainment science technology sports education storytelling",
+    }]}}
 
 
 def item_metadata(*, license_url="https://creativecommons.org/licenses/by/4.0/",
@@ -270,7 +274,8 @@ def test_metadata_timeout_skips_item_and_continues_to_next(tmp_path):
         parsed = urlparse(url)
         if parsed.path.endswith("/advancedsearch.php"):
             return {"response": {"docs": [
-                {"identifier": "slow-item"}, {"identifier": "good-item"},
+                {"identifier": "slow-item", "title": "Science animals"},
+                {"identifier": "good-item", "title": "Science animals"},
             ]}}
         identifier = unquote(parsed.path.rsplit("/", 1)[-1])
         if identifier == "slow-item":
@@ -340,3 +345,116 @@ def test_media_response_body_timeout_is_bounded_and_retried(tmp_path):
     assert all(0 < value <= 3 for value in applied_timeouts)
     assert delays == [0.5]
     assert not target.exists()
+
+
+def test_advanced_search_filters_to_whitelisted_licenses_and_content_fields():
+    params = parse_qs(urlparse(_advanced_search_url("wildlife", 7)).query)
+    query = params["q"][0]
+    assert "mediatype:movies" in query
+    for path in LICENSE_PATHS:
+        assert f"licenseurl:http*creativecommons.org{path}*" in query
+    assert "by-nc" not in query.casefold()
+    assert "by-nd" not in query.casefold()
+    assert 'title:"wildlife"' in query
+    assert 'subject:"wildlife"' in query
+    assert 'description:"wildlife"' in query
+    assert params["fl[]"].count("subject") == 1
+    assert params["rows"] == ["7"]
+
+
+def test_irrelevant_search_docs_are_skipped_but_all_content_fields_match(tmp_path):
+    rights = tmp_path / "rights.csv"
+    rights.write_text(
+        "source_name,platform,channel_url,permission_type,permission_evidence,allowed_use,"
+        "attribution_required,approved,notes,expires_on\n", encoding="utf-8",
+    )
+    queue = tmp_path / "queue.csv"
+    queue.write_text("video_path,source_name\n", encoding="utf-8")
+    metadata_requests = []
+
+    def requester(url, **kwargs):
+        parsed = urlparse(url)
+        if parsed.path.endswith("/advancedsearch.php"):
+            return {"response": {"docs": [
+                {"identifier": "by-title", "title": "Wildlife documentary"},
+                {"identifier": "by-subject", "title": "Nature film", "subject": ["Wildlife"]},
+                {"identifier": "by-description", "title": "Nature film", "description": "Wildlife story"},
+                {"identifier": "irrelevant", "title": "City traffic report"},
+            ]}}
+        identifier = unquote(parsed.path.rsplit("/", 1)[-1])
+        metadata_requests.append(identifier)
+        return item_metadata(identifier=identifier)
+
+    report = discover_and_queue(
+        rights_csv=rights, manifest_csv=queue, download_dir=tmp_path / "downloads",
+        report_path=tmp_path / "report.json", dry_run=True,
+        categories={"animals": ("wildlife",)}, requester=requester,
+    )
+    assert metadata_requests == ["by-title", "by-subject", "by-description"]
+    assert {item["identifier"] for item in report["items"]} == set(metadata_requests)
+    assert report["rejected"] == 4
+    assert any(
+        row["identifier"] == "irrelevant" and row["reason"] == "irrelevant_search_result"
+        for row in report["rejections"]
+    )
+
+
+def test_duplicate_identifiers_across_queries_fetch_metadata_once(tmp_path):
+    rights = tmp_path / "rights.csv"
+    rights.write_text(
+        "source_name,platform,channel_url,permission_type,permission_evidence,allowed_use,"
+        "attribution_required,approved,notes,expires_on\n", encoding="utf-8",
+    )
+    queue = tmp_path / "queue.csv"
+    queue.write_text("video_path,source_name\n", encoding="utf-8")
+    metadata_requests = []
+    search_calls = 0
+
+    def requester(url, **kwargs):
+        nonlocal search_calls
+        parsed = urlparse(url)
+        if parsed.path.endswith("/advancedsearch.php"):
+            search_calls += 1
+            return {"response": {"docs": [
+                {"identifier": "repeated", "title": "Wildlife science film"},
+            ]}}
+        identifier = unquote(parsed.path.rsplit("/", 1)[-1])
+        metadata_requests.append(identifier)
+        return item_metadata(identifier=identifier)
+
+    report = discover_and_queue(
+        rights_csv=rights, manifest_csv=queue, download_dir=tmp_path / "downloads",
+        report_path=tmp_path / "report.json", dry_run=True,
+        categories={"animals": ("wildlife",), "science": ("science",)},
+        requester=requester,
+    )
+    assert search_calls == 2
+    assert report["discovered"] == 2
+    assert metadata_requests == ["repeated"]
+    assert len(report["items"]) == 1
+
+
+@pytest.mark.parametrize("license_url", [
+    "https://creativecommons.org/licenses/by-nc/4.0/",
+    "https://creativecommons.org/licenses/by-nd/4.0/",
+    "https://example.org/license/open/",
+])
+def test_metadata_authority_rejects_non_whitelisted_licenses(tmp_path, license_url):
+    rights = tmp_path / "rights.csv"
+    rights.write_text(
+        "source_name,platform,channel_url,permission_type,permission_evidence,allowed_use,"
+        "attribution_required,approved,notes,expires_on\n", encoding="utf-8",
+    )
+    queue = tmp_path / "queue.csv"
+    queue.write_text("video_path,source_name\n", encoding="utf-8")
+    report = discover_and_queue(
+        rights_csv=rights, manifest_csv=queue, download_dir=tmp_path / "downloads",
+        report_path=tmp_path / "report.json", dry_run=True,
+        categories={"animals": ("animals",)},
+        requester=mock_requester({
+            "sample-item": item_metadata(license_url=license_url),
+        }),
+    )
+    assert report["eligible"] == 0
+    assert report["rejected"] == 1
+    assert report["rejections"][0]["reason"] == "missing_or_incompatible_license"

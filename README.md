@@ -5,7 +5,7 @@ A local, rights-gated video clipping tool for creator-provided files. It transcr
 ## Safety and cost rules
 
 - Every input must match exactly one approved source and documented permission for editing and reposting in `config/approved_sources.csv`.
-- The tool never downloads footage, bypasses restrictions, publishes clips, or runs in the cloud.
+- Downloads use only official source APIs and require an existing human-approved rights-register entry. The tool never bypasses restrictions or publishes without an explicit per-run authorization. The pipeline runs locally.
 - Faster-Whisper runs locally on CPU. Its model weights are downloaded by the user the first time they run it; no paid service or API is involved.
 - FFmpeg and FFprobe must be installed separately from a trusted FFmpeg distribution.
 - No paid APIs, subscriptions, credits, billing, or automatic purchases.
@@ -86,7 +86,7 @@ Search and queue eligible creator-reusable downloads:
 clip-factory-discover --report reports/discovery-latest.json --per-query 5
 ```
 
-Optionally restrict categories by repeating `--category`, for example `--category animals --category science`. Eligible videos are downloaded only from the `upload.wikimedia.org` URL returned by the API. The connector records a rights-register entry, rechecks it before download and again after download, then appends the local file to `config/daily_queue.csv`. The production engine rechecks the same rights gate before processing.
+Optionally restrict categories by repeating `--category`, for example `--category animals --category science`. Videos are downloaded only from the `upload.wikimedia.org` URL returned by the API, and only after a human has created and approved a rights-register entry matching the exact file, source URL, license, evidence URL, and edit/repost permissions. Discovery never writes or approves rights records. The connector rechecks authorization before download, after download, and the production engine checks the rights gate again before processing. Unapproved candidates appear in the report for manual review and are not downloaded or queued.
 
 Schedule discovery locally in Windows Task Scheduler: create a daily task, set **Program/script** to `<repo>\\.venv\\Scripts\\clip-factory-discover.exe`, set **Start in** to the repository root, and add arguments such as `--report reports/discovery-latest.json --per-query 5`. Enable **Run task as soon as possible after a scheduled start is missed**. The computer must be on and available when the task runs. Discovery logs are structured JSON lines; the discovery report is JSON.
 

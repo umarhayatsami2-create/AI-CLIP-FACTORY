@@ -269,69 +269,74 @@ def discover_and_queue(*, rights_csv: str | Path, manifest_csv: str | Path,
     )
     rights_rows = _read_csv(rights_path, RIGHTS_FIELDS)
     queue_rows = _read_csv(manifest_path, QUEUE_FIELDS)
-    known_sources = {row["source_name"] for row in rights_rows}
-    known_paths = {str(Path(row["video_path"]).resolve()).casefold() for row in queue_rows if row["video_path"]}
+    registered = {row["source_name"].casefold(): row for row in rights_rows}
+    queued_sources = {row["source_name"].casefold() for row in queue_rows}
+    known_paths = {str(Path(row["video_path"]).resolve()).casefold()
+                   for row in queue_rows if row["video_path"]}
     report = {
-        "source": "Wikimedia Commons",
-        "dry_run": dry_run,
-        "discovered": discovered,
-        "eligible": len(eligible),
-        "rejected": len(rejected),
-        "queued": 0,
-        "rejections": rejected,
-        "items": [],
-        "errors": [],
+        "source": "Wikimedia Commons", "dry_run": dry_run,
+        "discovered": discovered, "candidates": len(eligible),
+        "eligible": 0, "rejected": len(rejected), "queued": 0,
+        "rejections": rejected, "items": [], "errors": [],
     }
     for candidate in eligible:
         output = {
-            "title": candidate.title, "source_url": candidate.source_url,
-            "creator": candidate.creator, "license": candidate.license_name,
-            "license_url": candidate.license_url,
+            "title": candidate.title, "source_name": candidate.source_name,
+            "source_url": candidate.source_url, "creator": candidate.creator,
+            "license": candidate.license_name, "license_url": candidate.license_url,
             "attribution_required": candidate.attribution_required,
             "attribution": candidate.attribution, "score": candidate.score,
             "categories": list(candidate.categories),
+            "rights_gate": "manual approval required",
         }
         report["items"].append(output)
-        if dry_run:
-            continue
-        if candidate.source_name in known_sources:
+        row = registered.get(candidate.source_name.casefold())
+        try:
+            if row is None:
+                raise RightsError("Add and manually approve this item in the rights register first.")
+            authorize_video(candidate.source_name, rights_path)
+            if row["platform"].casefold() != "wikimedia commons":
+                raise RightsError("Rights register platform does not match Wikimedia Commons.")
+            if row["channel_url"].rstrip("/") != candidate.source_url.rstrip("/"):
+                raise RightsError("Rights register source URL does not match this file.")
+            if row["permission_type"].strip().casefold() != candidate.license_name.casefold():
+                raise RightsError("Rights register license does not match Commons metadata.")
+            if row["permission_evidence"].strip().rstrip("/") != candidate.license_url.strip().rstrip("/"):
+                raise RightsError("Rights evidence URL does not match Commons metadata.")
+        except RightsError as exc:
             report["rejected"] += 1
-            report["rejections"].append({"title": candidate.title, "reason": "already_registered"})
+            report["rejections"].append({
+                "title": candidate.title, "reason": "rights_not_approved", "detail": str(exc),
+            })
+            output["rights_gate"] = str(exc)
             continue
         extension = Path(urllib.parse.urlparse(candidate.download_url).path).suffix.lower()
         if extension not in {".webm", ".ogv", ".ogg", ".mp4", ".mkv", ".mov"}:
             report["rejected"] += 1
             report["rejections"].append({"title": candidate.title, "reason": "unsupported_video_extension"})
+            output["rights_gate"] = "approved; unsupported file extension"
             continue
         digest = hashlib.sha256(str(candidate.page_id).encode()).hexdigest()[:12]
         local_path = (downloads / f"commons-{candidate.page_id}-{digest}{extension}").resolve()
-        if str(local_path).casefold() in known_paths:
+        if candidate.source_name.casefold() in queued_sources or str(local_path).casefold() in known_paths:
             report["rejected"] += 1
             report["rejections"].append({"title": candidate.title, "reason": "already_queued"})
+            output["rights_gate"] = "manually approved; already queued"
             continue
-        rights_row = {
-            "source_name": candidate.source_name,
-            "platform": "Wikimedia Commons",
-            "channel_url": candidate.source_url,
-            "permission_type": candidate.license_name,
-            "permission_evidence": candidate.license_url,
-            "allowed_use": "edit repost",
-            "attribution_required": "true" if candidate.attribution_required else "false",
-            "approved": "true",
-            "notes": candidate.attribution or candidate.creator,
-            "expires_on": "",
-        }
-        rights_rows.append(rights_row)
-        _write_csv_atomic(rights_path, RIGHTS_FIELDS, rights_rows)
+        report["eligible"] += 1
+        output["rights_gate"] = "manually approved"
+        if dry_run:
+            continue
+        temporary = local_path.with_suffix(local_path.suffix + ".part")
         try:
             authorize_video(candidate.source_name, rights_path)
-            temporary = local_path.with_suffix(local_path.suffix + ".part")
             _download(candidate.download_url, temporary, downloader=downloader)
+            authorize_video_file(temporary, candidate.source_name, rights_path)
             os.replace(temporary, local_path)
             authorize_video_file(local_path, candidate.source_name, rights_path)
             queue_rows.append({"video_path": str(local_path), "source_name": candidate.source_name})
             _write_csv_atomic(manifest_path, QUEUE_FIELDS, queue_rows)
-            known_sources.add(candidate.source_name)
+            queued_sources.add(candidate.source_name.casefold())
             known_paths.add(str(local_path).casefold())
             report["queued"] += 1
             if logger:
@@ -342,10 +347,7 @@ def discover_and_queue(*, rights_csv: str | Path, manifest_csv: str | Path,
             if logger:
                 logger.error(json.dumps({"event": "queue_error", "source": candidate.source_name,
                                          "error": str(exc)}))
-            try:
-                local_path.with_suffix(local_path.suffix + ".part").unlink(missing_ok=True)
-            except OSError:
-                pass
+            temporary.unlink(missing_ok=True)
     report_file = Path(report_path)
     report_file.parent.mkdir(parents=True, exist_ok=True)
     report_file.write_text(json.dumps(report, indent=2), encoding="utf-8")

@@ -41,7 +41,7 @@ def main() -> None:
         return
     report = run_due_jobs(jobs_path=args.jobs)
     print(json.dumps(report, indent=2))
-    if any(item["status"] != "submitted" for item in report["results"]):
+    if report.get("errors") or any(item["status"] != "submitted" for item in report["results"]):
         raise SystemExit(1)
 
 

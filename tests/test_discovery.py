@@ -90,8 +90,11 @@ def test_dry_run_reports_eligible_without_writing_or_downloading(tmp_path):
         downloader=lambda url, target: called.append(target),
     )
     assert report["discovered"] == 1
-    assert report["eligible"] == 1
+    assert report["candidates"] == 1
+    assert report["eligible"] == 0
+    assert report["rejected"] == 1
     assert report["queued"] == 0
+    assert report["items"][0]["rights_gate"] == "Add and manually approve this item in the rights register first."
     assert report["dry_run"] is True
     assert not rights.exists()
     assert not (tmp_path / "videos").exists()
@@ -99,8 +102,24 @@ def test_dry_run_reports_eligible_without_writing_or_downloading(tmp_path):
     assert json.loads(report_file.read_text(encoding="utf-8")) == report
 
 
-def test_eligible_download_is_rights_registered_and_queued_once(tmp_path):
+def test_eligible_download_requires_existing_manual_rights_approval(tmp_path):
     rights = tmp_path / "rights.csv"
+    fields = ["source_name", "platform", "channel_url", "permission_type",
+              "permission_evidence", "allowed_use", "attribution_required",
+              "approved", "notes", "expires_on"]
+    source_url = "https://commons.wikimedia.org/wiki/File:Funny_science_demonstration.webm"
+    row = {
+        "source_name": "Wikimedia Commons:321", "platform": "Wikimedia Commons",
+        "channel_url": source_url, "permission_type": "CC BY 4.0",
+        "permission_evidence": "https://creativecommons.org/licenses/by/4.0/",
+        "allowed_use": "edit repost", "attribution_required": "true",
+        "approved": "true", "notes": "Ada Creator", "expires_on": "",
+    }
+    with rights.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer.writeheader()
+        writer.writerow(row)
+    original_rights = rights.read_text(encoding="utf-8")
     manifest = tmp_path / "queue.csv"
     manifest.write_text("video_path,source_name\n", encoding="utf-8")
     report_path = tmp_path / "report.json"
@@ -117,12 +136,11 @@ def test_eligible_download_is_rights_registered_and_queued_once(tmp_path):
         requester=requester_with([page()]), downloader=downloader,
     )
     report = discover_and_queue(**kwargs)
+    assert report["candidates"] == 1
+    assert report["eligible"] == 1
     assert report["queued"] == 1
     assert len(downloads) == 1
-    with rights.open(newline="", encoding="utf-8") as handle:
-        rights_rows = list(csv.DictReader(handle))
-    assert rights_rows[0]["approved"] == "true"
-    assert rights_rows[0]["allowed_use"] == "edit repost"
+    assert rights.read_text(encoding="utf-8") == original_rights
     with manifest.open(newline="", encoding="utf-8") as handle:
         queued = list(csv.DictReader(handle))
     assert len(queued) == 1
@@ -132,10 +150,27 @@ def test_eligible_download_is_rights_registered_and_queued_once(tmp_path):
     assert second["queued"] == 0
     assert second["rejected"] == 1
     assert len(downloads) == 1
-    with manifest.open(newline="", encoding="utf-8") as handle:
-        assert len(list(csv.DictReader(handle))) == 1
 
 
+def test_commons_never_auto_approves_or_downloads_unregistered_source(tmp_path):
+    rights = tmp_path / "rights.csv"
+    manifest = tmp_path / "queue.csv"
+    manifest.write_text("video_path,source_name\n", encoding="utf-8")
+    original_manifest = manifest.read_text(encoding="utf-8")
+    downloads = []
+    report = discover_and_queue(
+        rights_csv=rights, manifest_csv=manifest, download_dir=tmp_path / "videos",
+        report_path=tmp_path / "report.json", categories={"science": ("science",)},
+        requester=requester_with([page()]),
+        downloader=lambda url, target: downloads.append(url),
+    )
+    assert report["eligible"] == 0
+    assert report["rejected"] == 1
+    assert report["rejections"][0]["reason"] == "rights_not_approved"
+    assert not rights.exists()
+    assert manifest.read_text(encoding="utf-8") == original_manifest
+    assert not (tmp_path / "videos").exists()
+    assert downloads == []
 
 def test_rejects_license_name_with_unrelated_evidence_url():
     invalid = page()

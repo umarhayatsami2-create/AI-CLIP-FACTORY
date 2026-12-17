@@ -262,7 +262,7 @@ def test_metadata_timeout_skips_item_and_continues_to_next(tmp_path):
     rights = tmp_path / "rights.csv"
     write_rights(rights, identifier="good-item")
     queue = tmp_path / "queue.csv"
-    queue.write_text("video_path,source_name\\n", encoding="utf-8")
+    queue.write_text("video_path,source_name\n", encoding="utf-8")
     calls = []
 
     def requester(url, **kwargs):

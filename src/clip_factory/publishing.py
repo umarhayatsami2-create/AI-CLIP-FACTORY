@@ -209,6 +209,10 @@ def _tiktok_publish(context: dict, token: str, title: str, caption: str,
     options = creator_data.get("privacy_level_options") or []
     if privacy not in options:
         raise PublishError("Chosen TikTok privacy level is not currently allowed for this creator.")
+    duration = float((context["review"].get("quality") or {}).get("duration_seconds", 0))
+    creator_limit = float(creator_data.get("max_video_post_duration_sec", 0))
+    if duration <= 0 or (creator_limit and duration > creator_limit):
+        raise PublishError("Clip duration exceeds the current TikTok creator limit.")
     video = context["video"]
     size = video.stat().st_size
     chunk_size = min(size, 10 * 1024 * 1024)
@@ -239,8 +243,16 @@ def _tiktok_publish(context: dict, token: str, title: str, caption: str,
             with opener(request, timeout=60) as response:
                 if response.status not in {200, 201, 206}:
                     raise PublishError(f"TikTok media transfer failed with HTTP {response.status}.")
-    status = _api_json(TIKTOK_STATUS, token=token, body={"publish_id": publish_id}, opener=opener)
-    return {"publish_id": publish_id, "status": status}
+    deadline = time.monotonic() + 900
+    while time.monotonic() < deadline:
+        status = _api_json(TIKTOK_STATUS, token=token, body={"publish_id": publish_id}, opener=opener)
+        state = (status.get("data") or {}).get("status")
+        if state == "PUBLISH_COMPLETE":
+            return {"publish_id": publish_id, "status": status}
+        if state == "FAILED":
+            raise PublishError(f"TikTok post processing failed: {status}")
+        time.sleep(5)
+    raise PublishError("TikTok did not report a terminal status within 15 minutes.")
 
 
 def _instagram_publish(context: dict, token: str, user_id: str, media_url: str,
@@ -249,13 +261,12 @@ def _instagram_publish(context: dict, token: str, user_id: str, media_url: str,
     root = f"https://graph.instagram.com/{version}/{urllib.parse.quote(user_id, safe='')}"
     create_url = root + "/media?" + urllib.parse.urlencode({
         "media_type": "REELS", "video_url": media_url, "caption": caption,
-        "access_token": token,
     })
     created = _api_json(create_url, token=token, body={}, opener=opener)
     container = created.get("id")
     if not container:
         raise PublishError("Instagram did not return a Reel container ID.")
-    status_url = root + "/" + urllib.parse.quote(container, safe="") + "?fields=status_code&access_token=" + urllib.parse.quote(token)
+    status_url = root + "/" + urllib.parse.quote(container, safe="") + "?fields=status_code"
     deadline = time.monotonic() + 900
     while time.monotonic() < deadline:
         state = _api_json(status_url, token=token, method="GET", opener=opener)
@@ -268,7 +279,7 @@ def _instagram_publish(context: dict, token: str, user_id: str, media_url: str,
     else:
         raise PublishError("Instagram Reel processing did not finish within 15 minutes.")
     publish_url = root + "/media_publish?" + urllib.parse.urlencode({
-        "creation_id": container, "access_token": token,
+        "creation_id": container,
     })
     return _api_json(publish_url, token=token, body={}, opener=opener)
 
@@ -313,8 +324,10 @@ def _preflight_job(job: dict) -> None:
     missing = [name for name in required if not os.environ.get(name)]
     if missing:
         raise PublishError("Missing publishing credentials: " + ", ".join(missing))
-    if job.get("platform") == "instagram" and not job.get("instagram_media_url"):
-        raise PublishError("Instagram requires a configured public HTTPS media URL.")
+    if job.get("platform") == "instagram":
+        media_url = urllib.parse.urlparse(job.get("instagram_media_url") or "")
+        if media_url.scheme != "https" or not media_url.hostname:
+            raise PublishError("Instagram requires a public HTTPS media URL.")
 
 
 def run_due_jobs(*, jobs_path: str | Path = DEFAULT_JOBS,

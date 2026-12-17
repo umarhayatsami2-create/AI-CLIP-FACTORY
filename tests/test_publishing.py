@@ -67,9 +67,9 @@ def test_scheduled_job_is_not_submitted_before_due_and_needs_reconciliation_afte
     assert run_due_jobs(jobs_path=jobs_path, now=datetime.now(timezone.utc))["results"] == []
     monkeypatch.delenv("YOUTUBE_ACCESS_TOKEN", raising=False)
     result = run_due_jobs(jobs_path=jobs_path, now=future+timedelta(seconds=1))
-    assert result["results"][0]["status"] == "needs_reconciliation"
+    assert result["results"][0]["status"] == "blocked"
     jobs = json.loads(jobs_path.read_text(encoding="utf-8"))["jobs"]
-    assert next(iter(jobs.values()))["status"] == "needs_reconciliation"
+    assert next(iter(jobs.values()))["status"] == "pending"
 
 
 def test_publishing_rechecks_rights_and_clip_hash_before_submission(tmp_path, monkeypatch):

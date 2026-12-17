@@ -19,6 +19,7 @@ clip-factory-daily = "clip_factory.daily_cli:main"
 clip-factory-discover = "clip_factory.discovery_cli:main"
 clip-factory-ia-discover = "clip_factory.internet_archive_cli:main"
 clip-factory-nasa-discover = "clip_factory.nasa_cli:main"
+clip-factory-pipeline = "clip_factory.pipeline_cli:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

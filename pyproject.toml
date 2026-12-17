@@ -21,6 +21,7 @@ clip-factory-ia-discover = "clip_factory.internet_archive_cli:main"
 clip-factory-nasa-discover = "clip_factory.nasa_cli:main"
 clip-factory-pipeline = "clip_factory.pipeline_cli:main"
 clip-factory-publish = "clip_factory.publish_cli:main"
+clip-factory-approve = "clip_factory.approval_cli:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

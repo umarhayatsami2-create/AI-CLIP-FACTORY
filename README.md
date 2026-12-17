@@ -92,7 +92,7 @@ Optionally restrict categories by repeating `--category`, for example `--categor
 
 Schedule discovery locally in Windows Task Scheduler: create a daily task, set **Program/script** to `<repo>\\.venv\\Scripts\\clip-factory-discover.exe`, set **Start in** to the repository root, and add arguments such as `--report reports/discovery-latest.json --per-query 5`. Enable **Run task as soon as possible after a scheduled start is missed**. The computer must be on and available when the task runs. Discovery logs are structured JSON lines; the discovery report is JSON.
 
-There is no cloud scheduling, social publishing, or Drive integration.
+The discovery commands themselves do not publish. There is no cloud scheduling, Drive integration, or automatic media hosting.
 
 ## Internet Archive discovery
 

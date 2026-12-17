@@ -127,7 +127,7 @@ Internet Archive Advanced Search filters at the API level for the exact supporte
 
 ## NASA video discovery
 
-The NASA connector uses NASA's official Images and Video Library API endpoints for search and asset manifests. NASA's API does not provide an item-specific license field. NASA says its content is generally not under U.S. copyright, but third-party copyright, identifiable-person rights, NASA insignia/identifiers, and endorsement restrictions can apply. Review NASA's [media usage guidelines](https://www.nasa.gov/nasa-brand-center/images-and-media/) and the individual item's rights before adding an approved register entry. NASA items without an existing manually approved source entry are not downloaded.
+The NASA connector uses NASA's official [Images and Video Library API](https://images.nasa.gov/docs/images.nasa.gov_api_docs.pdf) endpoints for search and asset manifests. NASA's API does not provide an item-specific license field. NASA says its content is generally not under U.S. copyright, but third-party copyright, identifiable-person rights, NASA insignia/identifiers, and endorsement restrictions can apply. Review NASA's [media usage guidelines](https://www.nasa.gov/nasa-brand-center/images-and-media/) and the individual item's rights before adding an approved register entry. NASA items without an existing manually approved source entry are not downloaded.
 
 Preview:
 
@@ -159,7 +159,7 @@ To run daily, create a Windows Task Scheduler task that starts the virtual envir
 
 ## Official platform publishing and schedules
 
-Publishing adapters use the platforms' documented APIs. They have not been live-tested against your accounts because this repository has no OAuth credentials or app approvals. The APIs require you to create/configure developer apps and provide short-lived access tokens:
+Publishing adapters follow the [YouTube resumable upload API](https://developers.google.com/youtube/v3/guides/using_resumable_upload_protocol), [TikTok Content Posting API](https://developers.tiktok.com/docs/en/content-posting-api-overview), and [Instagram Reel publishing API](https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/content-publishing/). They have not been live-tested against your accounts because this repository has no OAuth credentials or app approvals. The APIs require you to create/configure developer apps and provide short-lived access tokens:
 
 - **YouTube Shorts:** set `YOUTUBE_ACCESS_TOKEN` with the YouTube Data API upload OAuth scope. Upload uses the official resumable `videos.insert` endpoint. This local scheduler submits a public post at the scheduled time; Shorts classification is handled by YouTube from the vertical video format and duration.
 - **TikTok:** set `TIKTOK_ACCESS_TOKEN` with the approved `video.publish` scope. Before each post, the adapter queries current creator privacy options, uses TikTok's direct-post and chunked upload endpoints, and checks post status. TikTok requires a registered app and Content Posting API access; unaudited apps may be limited to private posts.

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Callable
 from html.parser import HTMLParser
 
+from .http_utils import download_url, request_json
 from .rights import RightsError, authorize_video, authorize_video_file
 
 API_URL = "https://commons.wikimedia.org/w/api.php"
@@ -162,10 +163,8 @@ def _parse_candidate(page: dict, category: str) -> tuple[DiscoveryCandidate | No
     ), None
 
 
-def fetch_json(url: str, timeout: int = 30) -> dict:
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return json.loads(response.read().decode("utf-8"))
+def fetch_json(url: str, timeout: float = 30, retries: int = 3) -> dict:
+    return request_json(url, timeout=timeout, retries=retries)
 
 
 def _search_url(query: str, limit: int) -> str:
@@ -185,14 +184,27 @@ def _search_url(query: str, limit: int) -> str:
 
 
 def discover_candidates(*, categories: dict[str, tuple[str, ...]] | None = None,
-                        per_query: int = 10,
-                        requester: Callable[[str], dict] = fetch_json) -> tuple[list[DiscoveryCandidate], list[dict], int]:
+                        per_query: int = 10, request_timeout: float = 30, retries: int = 3,
+                        requester: Callable[[str], dict] = fetch_json,
+                        logger: logging.Logger | None = None) -> tuple[list[DiscoveryCandidate], list[dict], int]:
     candidates: dict[int, DiscoveryCandidate] = {}
     rejected: list[dict] = []
     discovered = 0
     for category, queries in (categories or CATEGORIES).items():
         for query in queries:
-            payload = requester(_search_url(query, per_query))
+            if logger:
+                logger.info(json.dumps({"event": "commons_search_started",
+                                        "category": category, "query": query}))
+            try:
+                url = _search_url(query, per_query)
+                payload = (requester(url, timeout=request_timeout, retries=retries)
+                           if requester is fetch_json else requester(url))
+            except Exception as exc:
+                rejected.append({"query": query, "reason": "search_error", "detail": str(exc)})
+                if logger:
+                    logger.error(json.dumps({"event": "commons_search_error",
+                                             "query": query, "error": str(exc)}))
+                continue
             pages = (payload.get("query") or {}).get("pages") or []
             if isinstance(pages, dict):
                 pages = list(pages.values())
@@ -239,18 +251,8 @@ def _download(url: str, destination: Path, *, downloader: Callable = None,
     if downloader is not None:
         downloader(url, destination)
     else:
-        request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        with urllib.request.urlopen(request, timeout=120) as response, destination.open("wb") as out:
-            length = response.headers.get("Content-Length")
-            if length and int(length) > max_bytes:
-                raise ValueError("Video exceeds the configured 2 GB download limit.")
-            total = 0
-            while chunk := response.read(1024 * 1024):
-                total += len(chunk)
-                if total > max_bytes:
-                    raise ValueError("Video exceeds the configured 2 GB download limit.")
-                out.write(chunk)
+        download_url(url, destination, allowed_hosts={"upload.wikimedia.org"},
+                     timeout=300, retries=3, maximum=max_bytes)
     if not destination.is_file() or destination.stat().st_size < 1024:
         destination.unlink(missing_ok=True)
         raise ValueError("Downloaded file is missing or unexpectedly small.")
@@ -259,13 +261,15 @@ def _download(url: str, destination: Path, *, downloader: Callable = None,
 def discover_and_queue(*, rights_csv: str | Path, manifest_csv: str | Path,
                        download_dir: str | Path, report_path: str | Path,
                        dry_run: bool = False, per_query: int = 10,
+                       request_timeout: float = 30, retries: int = 3,
                        categories: dict[str, tuple[str, ...]] | None = None,
                        requester: Callable[[str], dict] = fetch_json,
                        downloader: Callable | None = None,
                        logger: logging.Logger | None = None) -> dict:
     rights_path, manifest_path, downloads = Path(rights_csv), Path(manifest_csv), Path(download_dir)
     eligible, rejected, discovered = discover_candidates(
-        categories=categories, per_query=per_query, requester=requester
+        categories=categories, per_query=per_query, request_timeout=request_timeout,
+        retries=retries, requester=requester, logger=logger
     )
     rights_rows = _read_csv(rights_path, RIGHTS_FIELDS)
     queue_rows = _read_csv(manifest_path, QUEUE_FIELDS)
@@ -277,8 +281,10 @@ def discover_and_queue(*, rights_csv: str | Path, manifest_csv: str | Path,
         "source": "Wikimedia Commons", "dry_run": dry_run,
         "discovered": discovered, "candidates": len(eligible),
         "eligible": 0, "rejected": len(rejected), "queued": 0,
-        "rejections": rejected, "items": [], "errors": [],
+        "rejections": [row for row in rejected if row.get("reason") != "search_error"],
+        "items": [], "errors": [row for row in rejected if row.get("reason") == "search_error"],
     }
+    report["rejected"] = len(report["rejections"])
     for candidate in eligible:
         output = {
             "title": candidate.title, "source_name": candidate.source_name,

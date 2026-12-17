@@ -57,23 +57,36 @@ def _review_context(review_path: str | Path, rights_csv: str | Path) -> dict:
         review = json.loads(review_file.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise PublishError(f"Cannot read review record: {exc}") from exc
+    if not isinstance(review, dict):
+        raise PublishError("Review record must contain a JSON object.")
     if review.get("status") != "approved":
         raise PublishError("Only a human-approved review record can be scheduled.")
     source = str(review.get("source_name", "")).strip()
     video_name = review.get("video_file")
     if not source or not video_name:
         raise PublishError("Review record is missing its source or output video.")
-    video = (review_file.parent / video_name).resolve()
-    if not video.is_file():
-        raise PublishError("Approved video file is missing.")
+
+    def output_path(name: object, label: str) -> Path:
+        if not isinstance(name, str) or not name.strip():
+            raise PublishError(f"Review record is missing its {label} file.")
+        resolved = (review_file.parent / name).resolve()
+        try:
+            resolved.relative_to(review_file.parent)
+        except ValueError as exc:
+            raise PublishError(f"Review {label} file must stay inside the output folder.") from exc
+        return resolved
+
+    video = output_path(video_name, "video")
+    if not video.is_file() or video.stat().st_size <= 0:
+        raise PublishError("Approved video file is missing or empty.")
     permission = authorize_video_file(video, source, rights_csv)
     quality = review.get("quality") or {}
     if (quality.get("width"), quality.get("height")) != (1080, 1920):
         raise PublishError("Approved review record does not confirm 1080x1920 output.")
     if quality.get("has_audio") is not True or quality.get("has_subtitles") is not True:
         raise PublishError("Approved review record does not confirm audio and subtitles.")
-    subtitle = review.get("subtitle_file")
-    if not subtitle or not (review_file.parent / subtitle).is_file():
+    subtitle = output_path(review.get("subtitle_file"), "subtitle")
+    if not subtitle.is_file():
         raise PublishError("Subtitle sidecar is missing.")
     caption = str(review.get("transcript_excerpt", "")).strip()
     if permission.attribution_required.strip().casefold() in {"true", "yes", "1"}:
@@ -347,6 +360,8 @@ def run_due_jobs(*, jobs_path: str | Path = DEFAULT_JOBS,
                 job["status"] = "needs_reconciliation"
                 job["error"] = "Previous run ended during submission; inspect the platform before retrying."
                 _save_jobs(path, data)
+                results.append({"job_id": job["job_id"], "status": job["status"],
+                                "error": job["error"]})
                 continue
             if job.get("status") != "pending" or _parse_time(job["scheduled_at"]) > current:
                 continue

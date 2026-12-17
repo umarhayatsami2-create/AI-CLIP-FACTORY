@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
+from .file_lock import LockBusy, acquire_process_lock, release_process_lock
 from .rights import authorize_video_file
 
 YOUTUBE_UPLOAD = "https://youtube.googleapis.com/upload/youtube/v3/videos"
@@ -300,27 +301,62 @@ def submit_job(job: dict, *, opener: Callable = urllib.request.urlopen) -> dict:
     raise PublishError(f"Unknown platform: {platform}")
 
 
+def _preflight_job(job: dict) -> None:
+    context = _review_context(job["review_path"], job["rights_csv"])
+    if context["sha256"] != job.get("video_sha256"):
+        raise PublishError("Approved clip changed after scheduling.")
+    required = {
+        "youtube": ("YOUTUBE_ACCESS_TOKEN",),
+        "tiktok": ("TIKTOK_ACCESS_TOKEN",),
+        "instagram": ("INSTAGRAM_ACCESS_TOKEN", "INSTAGRAM_USER_ID"),
+    }.get(job.get("platform"), ())
+    missing = [name for name in required if not os.environ.get(name)]
+    if missing:
+        raise PublishError("Missing publishing credentials: " + ", ".join(missing))
+    if job.get("platform") == "instagram" and not job.get("instagram_media_url"):
+        raise PublishError("Instagram requires a configured public HTTPS media URL.")
+
+
 def run_due_jobs(*, jobs_path: str | Path = DEFAULT_JOBS,
                  now: datetime | None = None, opener: Callable = urllib.request.urlopen) -> dict:
     path = Path(jobs_path)
-    data = _load_jobs(path)
-    current = (now or _utcnow()).astimezone(timezone.utc)
-    results = []
-    for job in data["jobs"].values():
-        if job.get("status") != "pending" or _parse_time(job["scheduled_at"]) > current:
-            continue
-        job["status"] = "submitting"
-        job["submission_started_at"] = current.isoformat()
-        _save_jobs(path, data)
-        try:
-            response = submit_job(job, opener=opener)
-            job["status"] = "submitted"
-            job["platform_response"] = response
-        except Exception as exc:
-            job["status"] = "needs_reconciliation"
-            job["error"] = f"{type(exc).__name__}: {exc}"
-        job["finished_at"] = _utcnow().isoformat()
-        _save_jobs(path, data)
-        results.append({"job_id": job["job_id"], "status": job["status"],
-                        "error": job.get("error")})
-    return {"checked_at": current.isoformat(), "results": results}
+    lock_path = path.with_suffix(path.suffix + ".lock")
+    try:
+        lock_fd, _ = acquire_process_lock(lock_path)
+    except LockBusy as exc:
+        return {"checked_at": _utcnow().isoformat(), "results": [], "errors": [str(exc)]}
+    try:
+        data = _load_jobs(path)
+        current = (now or _utcnow()).astimezone(timezone.utc)
+        results = []
+        for job in data["jobs"].values():
+            if job.get("status") == "submitting":
+                job["status"] = "needs_reconciliation"
+                job["error"] = "Previous run ended during submission; inspect the platform before retrying."
+                _save_jobs(path, data)
+                continue
+            if job.get("status") != "pending" or _parse_time(job["scheduled_at"]) > current:
+                continue
+            try:
+                _preflight_job(job)
+            except Exception as exc:
+                results.append({"job_id": job["job_id"], "status": "blocked",
+                                "error": f"{type(exc).__name__}: {exc}"})
+                continue
+            job["status"] = "submitting"
+            job["submission_started_at"] = current.isoformat()
+            _save_jobs(path, data)
+            try:
+                response = submit_job(job, opener=opener)
+                job["status"] = "submitted"
+                job["platform_response"] = response
+            except Exception as exc:
+                job["status"] = "needs_reconciliation"
+                job["error"] = f"{type(exc).__name__}: {exc}"
+            job["finished_at"] = _utcnow().isoformat()
+            _save_jobs(path, data)
+            results.append({"job_id": job["job_id"], "status": job["status"],
+                            "error": job.get("error")})
+        return {"checked_at": current.isoformat(), "results": results}
+    finally:
+        release_process_lock(lock_path, lock_fd)
